@@ -104,8 +104,31 @@ impl Media {
             return Ok(false);
         }
         let request = match action {
-            Action::Play => session.TryPlayAsync(),
-            Action::Pause => session.TryPauseAsync(),
+            Action::Play | Action::Pause => {
+                let playback = session.GetPlaybackInfo()?;
+                let target = action == Action::Play;
+                let Some(is_playing) = playing(playback.PlaybackStatus()?) else {
+                    return Ok(false);
+                };
+                if is_playing == target {
+                    return Ok(true);
+                }
+                let controls = playback.Controls()?;
+                let explicit = if target {
+                    controls.IsPlayEnabled()?
+                } else {
+                    controls.IsPauseEnabled()?
+                };
+                if explicit && target {
+                    session.TryPlayAsync()
+                } else if explicit {
+                    session.TryPauseAsync()
+                } else if controls.IsPlayPauseToggleEnabled()? {
+                    session.TryTogglePlayPauseAsync()
+                } else {
+                    return Ok(false);
+                }
+            }
             Action::Next => session.TrySkipNextAsync(),
             Action::Previous => session.TrySkipPreviousAsync(),
         }?;
