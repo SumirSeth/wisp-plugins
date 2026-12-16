@@ -1,0 +1,5 @@
+id = "labelled-icons@wisp"
+api = "0.1"
+extension = "dock-apps"
+presentation = "labelled"
+max-width = 160
