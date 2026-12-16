@@ -1,10 +1,10 @@
 # Wisp Media
 
 This optional dock section follows the current Windows media session. It shows the
-app icon when Wisp has it available, with a play or pause button. Hover for the
-track and artist. Click the app icon to open Now, or right-click for the available
-previous and next actions. The section hides when the current session is neither
-playing nor paused.
+album art, title and artist, then previous, play or pause, and next. Buttons the
+app does not allow are dimmed. A track without art shows the app icon. Click the
+card to open Now. The section hides when the current session is neither playing
+nor paused.
 
 ## Build and install
 

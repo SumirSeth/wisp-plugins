@@ -6,6 +6,10 @@
 use std::sync::Arc;
 
 use windows::Foundation::TypedEventHandler;
+use windows::Graphics::Imaging::{
+    BitmapAlphaMode, BitmapBounds, BitmapDecoder, BitmapInterpolationMode, BitmapPixelFormat,
+    BitmapTransform, ColorManagementMode, ExifOrientationMode,
+};
 use windows::Media::Control::{
     CurrentSessionChangedEventArgs, GlobalSystemMediaTransportControlsSession as Session,
     GlobalSystemMediaTransportControlsSessionManager as Manager,
@@ -33,7 +37,12 @@ pub struct State {
     pub can_toggle: bool,
     pub can_next: bool,
     pub can_previous: bool,
+    /// The track's thumbnail, cropped to a square: `ART` rows of RGB bytes.
+    pub art: Option<Arc<[u8]>>,
 }
+
+/// The side of the thumbnail sent to Wisp, in pixels.
+pub const ART: u32 = 64;
 
 pub struct Media {
     manager: Manager,
@@ -43,6 +52,9 @@ pub struct Media {
     session: Option<Session>,
     properties_token: Option<i64>,
     playback_token: Option<i64>,
+    /// The last thumbnail and the track it belongs to, so play and pause do not
+    /// decode it again.
+    art: Option<(String, Option<Arc<[u8]>>)>,
 }
 
 impl Media {
@@ -62,6 +74,7 @@ impl Media {
             session: None,
             properties_token: None,
             playback_token: None,
+            art: None,
         })
     }
 
@@ -83,7 +96,7 @@ impl Media {
                 Err(_) => return None,
             };
             self.follow(Some(&session));
-            state = read(&session);
+            state = read(&session, &mut self.art);
             // The manager returns the same object while it is current, so a
             // different one means the read raced a switch and is stale.
             if matches!(current(&self.manager), Ok(Some(current)) if current == session) {
@@ -213,7 +226,7 @@ where
 }
 
 /// `None` unless the session is playing or paused; other states have nothing to show.
-fn read(session: &Session) -> Option<State> {
+fn read(session: &Session, cache: &mut Option<(String, Option<Arc<[u8]>>)>) -> Option<State> {
     let playback = session.GetPlaybackInfo().ok()?;
     let playing = playing(playback.PlaybackStatus().ok()?)?;
     let controls = playback.Controls().ok();
@@ -224,16 +237,31 @@ fn read(session: &Session) -> Option<State> {
     let text = |value: windows::core::Result<windows::core::HSTRING>| {
         value.map(|value| value.to_string()).unwrap_or_default()
     };
+    let title = properties
+        .as_ref()
+        .map(|properties| text(properties.Title()))
+        .unwrap_or_default();
+    let artist = properties
+        .as_ref()
+        .map(|properties| text(properties.Artist()))
+        .unwrap_or_default();
+    let app_id = text(session.SourceAppUserModelId());
+    let key = format!("{app_id}\n{title}\n{artist}");
+    let art = match cache {
+        Some((old, art)) if *old == key => art.clone(),
+        _ => {
+            let art = properties
+                .as_ref()
+                .and_then(|properties| thumbnail(properties).ok());
+            *cache = Some((key, art.clone()));
+            art
+        }
+    };
     Some(State {
-        title: properties
-            .as_ref()
-            .map(|properties| text(properties.Title()))
-            .unwrap_or_default(),
-        artist: properties
-            .as_ref()
-            .map(|properties| text(properties.Artist()))
-            .unwrap_or_default(),
-        app_id: text(session.SourceAppUserModelId()),
+        title,
+        artist,
+        app_id,
+        art,
         playing,
         can_toggle: controls.as_ref().is_some_and(|controls| {
             controls.IsPlayPauseToggleEnabled().unwrap_or(false)
@@ -250,6 +278,54 @@ fn read(session: &Session) -> Option<State> {
             .as_ref()
             .is_some_and(|controls| controls.IsPreviousEnabled().unwrap_or(false)),
     })
+}
+
+/// Decodes the track's thumbnail, scaled so its short side is `ART` pixels and
+/// cropped to the middle square. Video thumbnails are wide; album art is square.
+fn thumbnail(
+    properties: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties,
+) -> windows::core::Result<Arc<[u8]>> {
+    let stream = properties.Thumbnail()?.OpenReadAsync()?.join()?;
+    let decoder = BitmapDecoder::CreateAsync(&stream)?.join()?;
+    let (width, height) = (
+        decoder.OrientedPixelWidth()?,
+        decoder.OrientedPixelHeight()?,
+    );
+    if width == 0 || height == 0 {
+        return Err(windows::core::Error::empty());
+    }
+    let short = width.min(height);
+    let scaled = |side: u32| (u64::from(side) * u64::from(ART)).div_ceil(u64::from(short)) as u32;
+    let (scaled_width, scaled_height) = (scaled(width).max(ART), scaled(height).max(ART));
+    let transform = BitmapTransform::new()?;
+    transform.SetScaledWidth(scaled_width)?;
+    transform.SetScaledHeight(scaled_height)?;
+    transform.SetInterpolationMode(BitmapInterpolationMode::Fant)?;
+    transform.SetBounds(BitmapBounds {
+        X: (scaled_width - ART) / 2,
+        Y: (scaled_height - ART) / 2,
+        Width: ART,
+        Height: ART,
+    })?;
+    let pixels = decoder
+        .GetPixelDataTransformedAsync(
+            BitmapPixelFormat::Rgba8,
+            BitmapAlphaMode::Ignore,
+            &transform,
+            ExifOrientationMode::RespectExifOrientation,
+            ColorManagementMode::ColorManageToSRgb,
+        )?
+        .join()?
+        .DetachPixelData()?;
+    if pixels.len() != (ART * ART * 4) as usize {
+        return Err(windows::core::Error::empty());
+    }
+    Ok(pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|&[r, g, b, _]| [r, g, b])
+        .collect())
 }
 
 /// `Some(playing)` for the two states worth showing, `None` for closed, opened,

@@ -10,7 +10,7 @@ use std::sync::{
 use std::time::Instant;
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
 use wisp_plugin_api::{
-    self as api, Action, Button, Buttons, DockView, Icon, Menu, MenuItem, Message, Text,
+    self as api, Action, Art, Button, Buttons, Card, DockView, Icon, Menu, MenuItem, Message, Text,
     lifecycle::{Plugin, PluginEvent},
 };
 
@@ -156,46 +156,51 @@ fn text(value: &str, max: usize) -> String {
 }
 
 fn view(state: media_source::State) -> Result<DockView, api::Error> {
-    let mut tooltip = match (state.title.trim(), state.artist.trim()) {
-        ("", "") => String::new(),
+    let (title, artist) = (
+        text(&state.title, api::MAX_TITLE),
+        text(&state.artist, api::MAX_TITLE),
+    );
+    let tooltip = match (title.as_str(), artist.as_str()) {
+        ("", "") => "Now playing".to_owned(),
         (title, "") => title.to_owned(),
         ("", artist) => artist.to_owned(),
-        (title, artist) => format!("{title} ? {artist}"),
+        (title, artist) => format!("{title} \u{2014} {artist}"),
     };
-    tooltip = text(&tooltip, api::MAX_TOOLTIP);
-    if tooltip.is_empty() {
-        tooltip = "Now playing".into();
-    }
-    let app = text(&state.app_id, api::MAX_APP_ID);
+    let (title, subtitle) = match (Text::new(&title), Text::new(&artist)) {
+        (Ok(title), artist) => (title, artist.ok()),
+        (Err(_), Ok(artist)) => (artist, None),
+        (Err(_), Err(_)) => (Text::new("Now playing")?, None),
+    };
     let (icon, action) = if state.playing {
         (Icon::Pause, PAUSE)
     } else {
         (Icon::Play, PLAY)
     };
     let mut buttons = Buttons::default();
-    buttons.push(Button {
-        icon: Text::new(&app).map_or(Icon::Music, Icon::App),
-        action: Some(Action::OpenNow),
-    })?;
-    buttons.push(Button {
-        icon,
-        action: state.can_toggle.then_some(Action::Plugin(action)),
-    })?;
+    for (icon, action, allowed) in [
+        (Icon::Previous, PREVIOUS, state.can_previous),
+        (icon, action, state.can_toggle),
+        (Icon::Next, NEXT, state.can_next),
+    ] {
+        buttons.push(Button {
+            icon,
+            action: allowed.then_some(Action::Plugin(action)),
+        })?;
+    }
     let mut menu = Menu::default();
-    if state.can_previous {
-        menu.push(MenuItem {
-            label: Text::new("Previous track")?,
-            action: Action::Plugin(PREVIOUS),
-        })?;
-    }
-    if state.can_next {
-        menu.push(MenuItem {
-            label: Text::new("Next track")?,
-            action: Action::Plugin(NEXT),
-        })?;
-    }
     menu.push(MenuItem::default())?;
-    DockView::new(Text::new(&tooltip)?, buttons, menu)
+    let mut view = DockView::new(Text::new(&text(&tooltip, api::MAX_TOOLTIP))?, buttons, menu)?;
+    view.card = Some(Card {
+        title,
+        subtitle,
+        app: Text::new(&text(&state.app_id, api::MAX_APP_ID)).ok(),
+        art: state
+            .art
+            .as_deref()
+            .and_then(|rgb| Art::new(media_source::ART as usize, rgb).ok()),
+        action: Some(Action::OpenNow),
+    });
+    Ok(view)
 }
 
 fn action_from_id(id: u16) -> Option<media_source::Action> {
