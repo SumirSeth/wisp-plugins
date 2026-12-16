@@ -1,0 +1,4 @@
+id = "media@wisp"
+api = "0.1"
+extension = "dock-section"
+executable = "wisp-media.exe"
