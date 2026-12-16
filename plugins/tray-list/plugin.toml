@@ -1,0 +1,4 @@
+id = "tray-list@wisp"
+api = "0.1"
+extension = "tray-flyout"
+presentation = "list"
