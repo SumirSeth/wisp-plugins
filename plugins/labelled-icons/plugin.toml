@@ -4,4 +4,13 @@ name = "Labelled Icons"
 description = "Gives each window its own dock button with its title."
 extension = "dock-apps"
 presentation = "labelled"
-max-width = 160
+
+[[setting]]
+key = "max-width"
+label = "Widest button"
+type = "number"
+default = 160
+min = 50
+max = 176
+step = 2
+unit = "px"

@@ -4,3 +4,13 @@ name = "Tray List"
 description = "Shows hidden tray icons as a list with their names."
 extension = "tray-flyout"
 presentation = "list"
+
+[[setting]]
+key = "max-width"
+label = "Widest list"
+type = "number"
+default = 600
+min = 200
+max = 600
+step = 20
+unit = "px"
