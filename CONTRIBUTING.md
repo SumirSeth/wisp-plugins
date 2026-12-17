@@ -45,7 +45,8 @@ one line; 1 to 16 files of at most 32 MiB each; plain file names with no
 folders.
 
 The pull request's checks download every file and compare its SHA-256, and
-check that `plugin.toml` has the same `id` and `api` as your entry. To check
+check that `plugin.toml` has the same `id`, `api`, `name` and `description` as
+your entry, so Wisp shows the same name in the store and once installed. To check
 before you open it:
 
 ```sh

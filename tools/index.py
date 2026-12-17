@@ -137,8 +137,11 @@ def check(args):
                     manifest = tomllib.loads(data.decode())
                     if manifest.get("id") != pid:
                         found.append("plugin.toml id does not match the listing")
-                    if manifest.get("api") != listing.get("api"):
-                        found.append("plugin.toml api does not match the listing")
+                    # One name and description everywhere: the store shows the
+                    # listing's, the Installed list shows the manifest's.
+                    for field in ("api", "name", "description"):
+                        if manifest.get(field) != listing.get(field):
+                            found.append(f"plugin.toml {field} does not match the listing")
         for problem in found:
             print(f"{pid}: {problem}")
         failed |= bool(found)
