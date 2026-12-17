@@ -16,6 +16,9 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
     MediaPropertiesChangedEventArgs, PlaybackInfoChangedEventArgs,
 };
+use windows::Storage::Streams::{
+    Buffer, DataReader, DataWriter, InMemoryRandomAccessStream, InputStreamOptions,
+};
 
 /// A command for the app that is playing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,8 +40,17 @@ pub struct State {
     pub can_toggle: bool,
     pub can_next: bool,
     pub can_previous: bool,
-    /// The track's thumbnail, cropped to a square: `ART` rows of RGB bytes.
-    pub art: Option<Arc<[u8]>>,
+    pub picture: Option<Picture>,
+}
+
+/// What the app sent as the track's thumbnail.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Picture {
+    /// Cropped to a square: `ART` rows of RGB bytes.
+    Art(Arc<[u8]>),
+    /// The app's or site's logo, which browsers send while the art loads and
+    /// when a site has none. Its corners are see-through; art is opaque.
+    Logo,
 }
 
 /// The side of the thumbnail sent to Wisp, in pixels.
@@ -52,9 +64,9 @@ pub struct Media {
     session: Option<Session>,
     properties_token: Option<i64>,
     playback_token: Option<i64>,
-    /// The last thumbnail and the track it belongs to, so play and pause do not
-    /// decode it again.
-    art: Option<(String, Option<Arc<[u8]>>)>,
+    /// The last thumbnail and a hash of the encoded image it came from, so play
+    /// and pause do not decode it again.
+    art: Option<(u64, Option<Picture>)>,
 }
 
 impl Media {
@@ -226,7 +238,7 @@ where
 }
 
 /// `None` unless the session is playing or paused; other states have nothing to show.
-fn read(session: &Session, cache: &mut Option<(String, Option<Arc<[u8]>>)>) -> Option<State> {
+fn read(session: &Session, cache: &mut Option<(u64, Option<Picture>)>) -> Option<State> {
     let playback = session.GetPlaybackInfo().ok()?;
     let playing = playing(playback.PlaybackStatus().ok()?)?;
     let controls = playback.Controls().ok();
@@ -246,22 +258,25 @@ fn read(session: &Session, cache: &mut Option<(String, Option<Arc<[u8]>>)>) -> O
         .map(|properties| text(properties.Artist()))
         .unwrap_or_default();
     let app_id = text(session.SourceAppUserModelId());
-    let key = format!("{app_id}\n{title}\n{artist}");
-    let art = match cache {
-        Some((old, art)) if *old == key => art.clone(),
+    // Browsers send the site's icon first and the artwork once it loads,
+    // under the same title, so the image itself decides when to decode again.
+    let encoded = properties
+        .as_ref()
+        .and_then(|properties| encoded(properties).ok());
+    let key = encoded.as_deref().map_or(0, hash);
+    let picture = match cache {
+        Some((old, picture)) if *old == key => picture.clone(),
         _ => {
-            let art = properties
-                .as_ref()
-                .and_then(|properties| thumbnail(properties).ok());
-            *cache = Some((key, art.clone()));
-            art
+            let picture = encoded.as_deref().and_then(|bytes| decode(bytes).ok());
+            *cache = Some((key, picture.clone()));
+            picture
         }
     };
     Some(State {
         title,
         artist,
         app_id,
-        art,
+        picture,
         playing,
         can_toggle: controls.as_ref().is_some_and(|controls| {
             controls.IsPlayPauseToggleEnabled().unwrap_or(false)
@@ -280,12 +295,44 @@ fn read(session: &Session, cache: &mut Option<(String, Option<Arc<[u8]>>)>) -> O
     })
 }
 
-/// Decodes the track's thumbnail, scaled so its short side is `ART` pixels and
-/// cropped to the middle square. Video thumbnails are wide; album art is square.
-fn thumbnail(
+/// The largest thumbnail read, in bytes. Album art is far smaller.
+const MAX_ENCODED: u32 = 8 << 20;
+
+/// The track's thumbnail as the app encoded it, such as PNG or JPEG bytes.
+fn encoded(
     properties: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties,
-) -> windows::core::Result<Arc<[u8]>> {
+) -> windows::core::Result<Vec<u8>> {
     let stream = properties.Thumbnail()?.OpenReadAsync()?.join()?;
+    let size = u32::try_from(stream.Size()?)
+        .unwrap_or(u32::MAX)
+        .min(MAX_ENCODED);
+    let buffer = stream
+        .ReadAsync(&Buffer::Create(size)?, size, InputStreamOptions::None)?
+        .join()?;
+    let mut bytes = vec![0; buffer.Length()? as usize];
+    DataReader::FromBuffer(&buffer)?.ReadBytes(&mut bytes)?;
+    if bytes.is_empty() {
+        return Err(windows::core::Error::empty());
+    }
+    Ok(bytes)
+}
+
+/// FNV-1a, enough to tell one thumbnail from the next.
+fn hash(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// Decodes a thumbnail, scaled so its short side is `ART` pixels and cropped to
+/// the middle square. Video thumbnails are wide; album art is square.
+fn decode(bytes: &[u8]) -> windows::core::Result<Picture> {
+    let stream = InMemoryRandomAccessStream::new()?;
+    let writer = DataWriter::CreateDataWriter(&stream)?;
+    writer.WriteBytes(bytes)?;
+    writer.StoreAsync()?.join()?;
+    writer.DetachStream()?;
+    stream.Seek(0)?;
     let decoder = BitmapDecoder::CreateAsync(&stream)?.join()?;
     let (width, height) = (
         decoder.OrientedPixelWidth()?,
@@ -310,7 +357,7 @@ fn thumbnail(
     let pixels = decoder
         .GetPixelDataTransformedAsync(
             BitmapPixelFormat::Rgba8,
-            BitmapAlphaMode::Ignore,
+            BitmapAlphaMode::Straight,
             &transform,
             ExifOrientationMode::RespectExifOrientation,
             ColorManagementMode::ColorManageToSRgb,
@@ -320,12 +367,25 @@ fn thumbnail(
     if pixels.len() != (ART * ART * 4) as usize {
         return Err(windows::core::Error::empty());
     }
-    Ok(pixels
-        .as_chunks::<4>()
-        .0
+    if see_through_corners(&pixels, ART as usize) {
+        return Ok(Picture::Logo);
+    }
+    Ok(Picture::Art(
+        pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|&[r, g, b, _]| [r, g, b])
+            .collect(),
+    ))
+}
+
+/// Whether all four corners of a square of `side` RGBA rows are mostly
+/// transparent, as a logo's are.
+fn see_through_corners(rgba: &[u8], side: usize) -> bool {
+    [0, side - 1, side * (side - 1), side * side - 1]
         .iter()
-        .flat_map(|&[r, g, b, _]| [r, g, b])
-        .collect())
+        .all(|&pixel| rgba.get(pixel * 4 + 3).is_some_and(|&alpha| alpha < 128))
 }
 
 /// `Some(playing)` for the two states worth showing, `None` for closed, opened,
@@ -343,6 +403,16 @@ fn playing(status: Status) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tells_logos_from_art() {
+        let mut logo = vec![255; 4 * 4 * 4];
+        for corner in [0, 3, 12, 15] {
+            logo[corner * 4 + 3] = 0;
+        }
+        assert!(see_through_corners(&logo, 4));
+        assert!(!see_through_corners(&[255; 4 * 4 * 4], 4));
+    }
 
     #[test]
     fn shows_only_playing_and_paused() {

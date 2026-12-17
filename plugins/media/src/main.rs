@@ -8,6 +8,8 @@ use std::sync::{
     mpsc,
 };
 use std::time::Instant;
+
+use media_source::Picture;
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
 use wisp_plugin_api::{
     self as api, Action, Art, Button, Buttons, Card, DockView, Icon, Menu, MenuItem, Message, Text,
@@ -193,11 +195,15 @@ fn view(state: media_source::State) -> Result<DockView, api::Error> {
     view.card = Some(Card {
         title,
         subtitle,
-        app: Text::new(&text(&state.app_id, api::MAX_APP_ID)).ok(),
-        art: state
-            .art
-            .as_deref()
-            .and_then(|rgb| Art::new(media_source::ART as usize, rgb).ok()),
+        // A logo in place of art is often the browser's, not the site's, so
+        // the card shows its music note instead of either.
+        app: (state.picture != Some(Picture::Logo))
+            .then(|| Text::new(&text(&state.app_id, api::MAX_APP_ID)).ok())
+            .flatten(),
+        art: match &state.picture {
+            Some(Picture::Art(rgb)) => Art::new(media_source::ART as usize, rgb).ok(),
+            _ => None,
+        },
         action: Some(Action::OpenNow),
     });
     Ok(view)
