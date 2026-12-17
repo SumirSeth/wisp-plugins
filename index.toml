@@ -7,14 +7,14 @@ id = "labelled-icons@wisp"
 name = "Labelled Icons"
 description = "Gives each window its own dock button with its title."
 author = "Wisp"
-version = "0.1.0"
+version = "0.1.1"
 api = "0.1"
 homepage = "https://github.com/SumirSeth/wisp-plugins/tree/main/plugins/labelled-icons"
 
 [[plugin.file]]
 name = "plugin.toml"
-url = "https://github.com/SumirSeth/wisp-plugins/releases/download/labelled-icons-v0.1.0/plugin.toml"
-sha256 = "0e8acb8b17c663a51a4f66a52e037cddebea0368fb90ed09b35315cefe517e63"
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/labelled-icons-v0.1.1/plugin.toml"
+sha256 = "cc6422680099f26289e14622e6f79566791ac518058425f13249ad134264034c"
 
 [[plugin]]
 id = "media@wisp"
