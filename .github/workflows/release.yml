@@ -1,0 +1,55 @@
+name: release
+
+# Push a tag named <plugin folder>-v<version>, such as media-v0.1.0. This
+# builds the package, publishes it as a release, and lists it in index.toml.
+on:
+  push:
+    tags: ["*-v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build
+        id: build
+        shell: pwsh
+        run: |
+          $tag = '${{ github.ref_name }}'
+          if ($tag -notmatch '^([a-z][a-z0-9-]*)-v(\d+\.\d+\.\d+)$') { throw "Tag $tag must look like media-v0.1.0." }
+          $plugin = $Matches[1]; $version = $Matches[2]
+          if (!(Test-Path "plugins/$plugin")) { throw "No plugin folder named $plugin." }
+          $package = ./tools/package.ps1 -Plugin $plugin
+          "plugin=$plugin" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "package=$package" >> $env:GITHUB_OUTPUT
+      - name: Publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = Get-ChildItem -LiteralPath '${{ steps.build.outputs.package }}' -File | ForEach-Object FullName
+          gh release create '${{ github.ref_name }}' @files --title '${{ github.ref_name }}' --notes 'Install it from Settings › Plugins in Wisp.'
+      - name: List it in index.toml
+        shell: pwsh
+        run: |
+          git fetch origin main
+          git checkout -B main origin/main
+          python tools/index.py set --package '${{ steps.build.outputs.package }}' --version '${{ steps.build.outputs.version }}' --tag '${{ github.ref_name }}' --homepage 'https://github.com/${{ github.repository }}/tree/main/plugins/${{ steps.build.outputs.plugin }}'
+          python tools/index.py check
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add index.toml
+          git commit -m 'List ${{ github.ref_name }}'
+          git push origin main

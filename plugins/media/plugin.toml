@@ -1,4 +1,6 @@
 id = "media@wisp"
 api = "0.1"
+name = "Media"
+description = "What's playing, with art and controls, in the dock."
 extension = "dock-section"
 executable = "wisp-media.exe"
