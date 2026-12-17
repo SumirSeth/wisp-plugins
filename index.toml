@@ -1,3 +1,22 @@
 # The plugins the Wisp store lists. See CONTRIBUTING.md to add one.
 
 schema = 1
+
+[[plugin]]
+id = "media@wisp"
+name = "Media"
+description = "What's playing, with art and controls, in the dock."
+author = "Wisp"
+version = "0.1.0"
+api = "0.1"
+homepage = "https://github.com/SumirSeth/wisp-plugins/tree/main/plugins/media"
+
+[[plugin.file]]
+name = "plugin.toml"
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/media-v0.1.0/plugin.toml"
+sha256 = "b9ed9e554d8c2d9aabc6cdd83dfc9eb1d96a9cafe5d6d58765d061ca1ed21fee"
+
+[[plugin.file]]
+name = "wisp-media.exe"
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/media-v0.1.0/wisp-media.exe"
+sha256 = "0be38b199aa98ece5a31b1f50845b5d6fbfd2a52b6db99f876af0a1093a21890"
