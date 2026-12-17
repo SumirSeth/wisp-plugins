@@ -1,7 +1,8 @@
 # Wisp plugins
 
 Plugins for [Wisp](https://github.com/SumirSeth/wisp). Install them from
-Settings › Plugins in Wisp.
+Settings › Plugins in Wisp, or browse them
+[online](https://sumirseth.github.io/wisp/plugins.html).
 
 - [Media](plugins/media/README.md) shows what's playing in the dock, with album art and controls.
 - [Tray List](plugins/tray-list/README.md) shows hidden tray icons as a list with their names.
