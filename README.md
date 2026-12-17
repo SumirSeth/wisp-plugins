@@ -11,6 +11,8 @@ Settings › Plugins in Wisp.
 plugins made by others, which Wisp shows as unofficial. To list yours, see
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
+To build a plugin, see [BUILDING.md](BUILDING.md).
+
 ## Releasing an official plugin
 
 Push a tag named for the plugin's folder and version, such as `media-v0.1.0`.

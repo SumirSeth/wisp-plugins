@@ -7,7 +7,7 @@ with an "Unofficial" tag, and Wisp asks before installing it.
 ## Before you start
 
 - Build your plugin against the plugin API described in
-  [Wisp's plugin docs](https://github.com/SumirSeth/wisp/blob/main/docs/plugins.md).
+  [BUILDING.md](BUILDING.md).
 - Pick an ID like `name@you`: lowercase letters, digits and hyphens, at most 48
   bytes. IDs ending in `@wisp` are reserved for official plugins.
 - Publish your package's files in a release of your own repository. Each file
