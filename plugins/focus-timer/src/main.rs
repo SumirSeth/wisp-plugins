@@ -22,7 +22,8 @@ const ID: &str = "focus-timer@wisp";
 const TIMER_ICON: u16 = 1;
 const ADJUST: u16 = 1;
 const STOP: u16 = 2;
-const STEP: i64 = 5 * 60;
+const START_STOP: u8 = 0;
+const DEFAULT_STEP: i64 = 5 * 60;
 const MAX_SECONDS: i64 = 3 * 60 * 60;
 
 type Failure = Box<dyn std::error::Error>;
@@ -100,6 +101,7 @@ fn serve(
     tick: impl Fn() -> u64,
 ) -> Result<(), Failure> {
     let mut timer: Option<Countdown> = None;
+    let mut step = DEFAULT_STEP;
     let mut shown = None;
     let mut attention = false;
     loop {
@@ -148,7 +150,7 @@ fn serve(
                     let left = timer
                         .as_ref()
                         .map_or(0, |timer| seconds_left(timer.left(now)));
-                    let seconds = adjust(left, notches.get());
+                    let seconds = adjust(left, notches.get(), step);
                     if seconds != left {
                         timer = if seconds == 0 {
                             write_message(&connection.view(Some(view(None, now)?))?, &mut *pipe)?;
@@ -175,7 +177,31 @@ fn serve(
                     (id, true)
                 }
                 PluginEvent::Activate { id, .. } | PluginEvent::Scroll { id, .. } => (id, false),
-                PluginEvent::Settings(_) | PluginEvent::Environment(_) => continue,
+                PluginEvent::Shortcut { id, shortcut } => {
+                    if shortcut == START_STOP {
+                        let now = Instant::now();
+                        if timer.take().is_some() {
+                            write_message(&connection.view(Some(view(None, now)?))?, &mut *pipe)?;
+                            shown = None;
+                        } else {
+                            timer = Some(Countdown::new(now, step as u64)?);
+                        }
+                    }
+                    write_message(&connection.shortcut_reply(tick(), id)?, &mut *pipe)?;
+                    continue;
+                }
+                PluginEvent::Settings(settings) => {
+                    for (key, value) in settings.iter() {
+                        if key == "step"
+                            && let Some(text) = value.as_text()
+                            && let Ok(minutes) = text.parse::<i64>()
+                        {
+                            step = minutes.clamp(1, 15) * 60;
+                        }
+                    }
+                    continue;
+                }
+                PluginEvent::Environment(_) => continue,
                 PluginEvent::Initialize(_) => return Err("Unexpected Wisp plugin handshake".into()),
             };
         write_message(&connection.reply(tick(), id, accepted)?, &mut *pipe)?;
@@ -209,8 +235,8 @@ fn seconds_left(left: Duration) -> u64 {
     left.as_secs() + u64::from(left.subsec_nanos() != 0)
 }
 
-fn adjust(left: u64, notches: i16) -> u64 {
-    (left as i64 + i64::from(notches) * STEP).clamp(0, MAX_SECONDS) as u64
+fn adjust(left: u64, notches: i16, step: i64) -> u64 {
+    (left as i64 + i64::from(notches) * step).clamp(0, MAX_SECONDS) as u64
 }
 
 fn view(timer: Option<&Countdown>, now: Instant) -> Result<DockView, api::Error> {
@@ -301,11 +327,12 @@ mod tests {
 
     #[test]
     fn wheel_steps_preserve_seconds_and_respect_limits() {
-        assert_eq!(adjust(0, 2), 600);
-        assert_eq!(adjust(612, -1), 312);
-        assert_eq!(adjust(299, -1), 0);
-        assert_eq!(adjust(0, i16::MIN), 0);
-        assert_eq!(adjust(0, i16::MAX), MAX_SECONDS as u64);
+        assert_eq!(adjust(0, 2, DEFAULT_STEP), 600);
+        assert_eq!(adjust(612, -1, DEFAULT_STEP), 312);
+        assert_eq!(adjust(299, -1, DEFAULT_STEP), 0);
+        assert_eq!(adjust(0, i16::MIN, DEFAULT_STEP), 0);
+        assert_eq!(adjust(0, i16::MAX, DEFAULT_STEP), MAX_SECONDS as u64);
+        assert_eq!(adjust(0, 1, 60), 60);
     }
 
     #[test]

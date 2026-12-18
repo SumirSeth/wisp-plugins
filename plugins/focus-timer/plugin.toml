@@ -8,3 +8,19 @@ executable = "wisp-focus.exe"
 [[section]]
 id = "main"
 name = "Focus Timer"
+
+[[setting]]
+key = "step"
+label = "Step"
+type = "choice"
+default = "5"
+choices = [
+    { value = "1", label = "1 minute" },
+    { value = "5", label = "5 minutes" },
+    { value = "10", label = "10 minutes" },
+    { value = "15", label = "15 minutes" },
+]
+
+[[shortcut]]
+id = "start-stop"
+name = "Start or stop"

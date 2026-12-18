@@ -88,8 +88,27 @@ Every setting needs a unique key of up to 32 ASCII bytes using lowercase letters
 | `number` | A signed 64-bit integer between the required `min` and `max`. Optional `step` is a positive keyboard or slider increment and defaults to 1. Optional `unit` is single-line text up to 16 bytes. |
 | `choice` | A string from `choices`, a list of 2 to 8 `{ value = "a", label = "A" }` entries. Values are unique, nonempty strings up to 256 bytes. Labels follow the setting label limit. |
 | `text` | A single-line string. Set `max-length` to the UTF-8 byte limit, up to 256. An empty value is allowed. |
+| `slider` | An integer between the required `min` and `max`, shown as a slider. Optional `step` defaults to 1. Optional `unit` is single-line text up to 16 bytes. |
+| `color` | `#RRGGBB`, or empty for no colour. Wisp shows a hex field. |
+| `path` | A file path, or a folder path when `folder = true`. Wisp adds a **Browse** button that opens the Windows picker. Empty is allowed. |
+| `secret` | A masked string. Wisp stores it encrypted with Windows DPAPI for the current user; `config.toml` only holds `dpapi:<hex>`. Keep the default empty. |
 
 Unknown fields or invalid settings make the package invalid. Choice values and text exclude control characters and line separators.
+
+## Plugin shortcuts
+
+Add up to 12 `[[shortcut]]` tables to the manifest. Each has a unique `id` (same rules as a setting key), a `name` (up to 40 bytes), and an optional `default`, such as `"Win+Alt+T"`.
+
+```toml
+[[shortcut]]
+id = "start-stop"
+name = "Start or stop"
+default = "Win+Alt+T"
+```
+
+Wisp registers a shortcut only while its plugin is on. Turning the plugin off unregisters it. A key already used by Wisp or by an earlier plugin is shown in Settings and not registered. Saved keys live in `config.toml` under `[plugin-shortcuts."focus-timer@wisp"]`, keyed by shortcut ID. Settings shows a **Record** button beside each one.
+
+A press sends `Shortcut { id, shortcut }` to the companion, where `shortcut` is the zero-based index in manifest order. Reply with `Plugin::shortcut_reply` (`ShortcutDone { id }`) before the two-second deadline.
 
 Wisp saves changes in `config.toml` under `[plugin-settings."labelled-icons@wisp"]` (one table per plugin ID). It writes values that differ from their defaults. **Reset** removes the declared overrides. Removing a plugin in Settings removes its whole table. Unknown keys and invalid saved values are ignored.
 
@@ -123,6 +142,8 @@ Use `wisp_plugin_api::{encode, decode, payload_len}` with caller-owned buffers. 
 | 8 `Attention` | Plugin ? host | Reveals and highlights a section, or clears its highlight. |
 | 9 `Environment` | Host ? plugin | Sends light/dark, RGB accent, edge, effective DPI, UI language and reduced motion. |
 | 10 `RegisterIcon` | Plugin ? host | Registers a bitmap under a u16 ID for this connection. |
+| 11 `Shortcut` | Host ? plugin | A plugin shortcut was pressed, by manifest index. |
+| 12 `ShortcutDone` | Plugin ? host | Replies to `Shortcut` with the same request ID. |
 
 Wisp sends the environment after the handshake and whenever a field changes. DPI 96 is 100% scale. Environment, settings and icon registration have no reply. A section revision starts at 1 and increases independently of other sections.
 
