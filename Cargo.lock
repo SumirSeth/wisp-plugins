@@ -148,6 +148,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "wisp-chrono"
+version = "0.2.0"
+dependencies = [
+ "windows",
+ "wisp-plugin-api",
+]
+
+[[package]]
+name = "wisp-dice"
+version = "0.1.0"
+dependencies = [
+ "windows",
+ "wisp-plugin-api",
+]
+
+[[package]]
 name = "wisp-focus"
 version = "0.3.1"
 dependencies = [
@@ -164,6 +180,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "wisp-notes"
+version = "0.1.0"
+dependencies = [
+ "windows",
+ "wisp-plugin-api",
+]
+
+[[package]]
 name = "wisp-plugin-api"
 version = "0.1.0"
 source = "git+https://github.com/SumirSeth/wisp.git?rev=ae97b23348c357554c3916db371bd6868b6d40da#ae97b23348c357554c3916db371bd6868b6d40da"
+
+[[package]]
+name = "wisp-pulse"
+version = "0.1.0"
+dependencies = [
+ "windows",
+ "wisp-plugin-api",
+]

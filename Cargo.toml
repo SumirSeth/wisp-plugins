@@ -1,5 +1,12 @@
 [workspace]
-members = ["plugins/media", "plugins/focus-timer"]
+members = [
+    "plugins/media",
+    "plugins/focus-timer",
+    "plugins/dice",
+    "plugins/chrono",
+    "plugins/notes",
+    "plugins/pulse",
+]
 resolver = "3"
 
 [profile.release]

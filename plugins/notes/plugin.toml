@@ -1,0 +1,45 @@
+id = "notes@lab"
+version = "0.1.0"
+api = "0.1"
+name = "Quick Notes"
+description = "A tiny stack of notes in the dock and in Now."
+extension = "dock-section"
+executable = "wisp-notes.exe"
+icon = "icon.png"
+
+[[section]]
+id = "pad"
+name = "Quick Notes"
+
+[[tile]]
+id = "current"
+name = "Current note"
+
+[[shortcut]]
+id = "next"
+name = "Next note"
+default = "Win+Alt+N"
+
+[[shortcut]]
+id = "new"
+name = "New note"
+default = "Win+Alt+Shift+N"
+
+[[setting]]
+key = "prefix"
+label = "Note prefix"
+type = "text"
+default = ""
+max-length = 16
+
+[[setting]]
+key = "show-count"
+label = "Show count"
+type = "toggle"
+default = true
+
+[[setting]]
+key = "ink"
+label = "Ink"
+type = "color"
+default = "#f2c14e"

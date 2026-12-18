@@ -1,0 +1,88 @@
+id = "pulse@lab"
+version = "0.1.0"
+api = "0.1"
+name = "System Pulse"
+description = "CPU and memory in the dock, with badges, tiles and a nudge when busy."
+extension = "dock-section"
+executable = "wisp-pulse.exe"
+icon = "icon.png"
+
+[[section]]
+id = "cpu"
+name = "CPU"
+
+[[section]]
+id = "memory"
+name = "Memory"
+
+[[tile]]
+id = "cpu"
+name = "CPU"
+
+[[tile]]
+id = "memory"
+name = "Memory"
+
+[[shortcut]]
+id = "snapshot"
+name = "Show a snapshot"
+default = "Win+Alt+P"
+
+[[setting]]
+key = "show-cpu"
+label = "CPU section"
+type = "toggle"
+default = true
+
+[[setting]]
+key = "warn-percent"
+label = "Warn at"
+type = "number"
+default = 80
+min = 1
+max = 100
+step = 5
+unit = "%"
+
+[[setting]]
+key = "unit"
+label = "Load unit"
+type = "choice"
+default = "percent"
+choices = [{ value = "percent", label = "Percent" }, { value = "bar", label = "Bar" }]
+
+[[setting]]
+key = "label"
+label = "Memory label"
+type = "text"
+default = "Memory"
+max-length = 32
+
+[[setting]]
+key = "sample-seconds"
+label = "Sample every"
+type = "slider"
+default = 2
+min = 1
+max = 10
+step = 1
+unit = "s"
+
+[[setting]]
+key = "accent"
+label = "Accent"
+type = "color"
+default = "#4f9cf9"
+
+[[setting]]
+key = "log-folder"
+label = "Log folder"
+type = "path"
+default = ""
+folder = true
+
+[[setting]]
+key = "token"
+label = "Token"
+type = "secret"
+default = ""

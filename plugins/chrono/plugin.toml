@@ -1,0 +1,35 @@
+id = "chrono@lab"
+version = "0.2.0"
+api = "0.1"
+name = "Chrono"
+description = "A world clock on the clock face, with zones from the launcher."
+extension = "dock-section"
+executable = "wisp-chrono.exe"
+
+[[section]]
+id = "main"
+name = "Chrono"
+
+[[shortcut]]
+id = "next-zone"
+name = "Next time zone"
+default = "Win+Alt+Z"
+
+[[setting]]
+key = "hour-format"
+label = "Hour format"
+type = "choice"
+default = "24"
+choices = [{ value = "24", label = "24-hour" }, { value = "12", label = "12-hour" }]
+
+[[setting]]
+key = "show-progress"
+label = "Day progress"
+type = "toggle"
+default = true
+
+[clock]
+
+[launcher]
+name = "Chrono"
+global = true
