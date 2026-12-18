@@ -18,7 +18,6 @@ name = "Last roll"
 [[shortcut]]
 id = "roll"
 name = "Roll 2d6"
-default = "Win+Alt+D"
 
 [launcher]
 name = "Dice Bag"

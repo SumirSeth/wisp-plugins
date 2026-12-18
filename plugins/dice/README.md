@@ -11,7 +11,7 @@ results under the `roll` keyword.
    dice button for a d6.
 4. In the launcher, type `roll 2d6`, `roll d20`, `roll 3d8` or `roll coin`.
    Pick a result to roll it.
-5. Press **Win+Alt+D** to roll from anywhere.
+5. Set a key for **Roll 2d6** in Settings to roll from anywhere.
 6. Open Now and click the **Last roll** tile.
 
 The card art shows the rolled face. The hover card and badge keep the counts.
