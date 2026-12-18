@@ -19,6 +19,7 @@ use wisp_plugin_api::{
 };
 
 const ID: &str = "focus-timer@wisp";
+const TIMER_ICON: u16 = 1;
 const ADJUST: u16 = 1;
 const STOP: u16 = 2;
 const STEP: i64 = 5 * 60;
@@ -61,6 +62,10 @@ fn run(mut pipe: pipe::Pipe) -> Result<(), Failure> {
         return Err("Unexpected Wisp plugin handshake".into());
     };
     write_message(&connection.reply(tick(), id, true)?, &mut pipe)?;
+    write_message(
+        &connection.register_icon(TIMER_ICON, timer_icon()?)?,
+        &mut pipe,
+    )?;
     write_message(
         &connection.view(Some(view(None, Instant::now())?))?,
         &mut pipe,
@@ -170,7 +175,7 @@ fn serve(
                     (id, true)
                 }
                 PluginEvent::Activate { id, .. } | PluginEvent::Scroll { id, .. } => (id, false),
-                PluginEvent::Settings(_) => continue,
+                PluginEvent::Settings(_) | PluginEvent::Environment(_) => continue,
                 PluginEvent::Initialize(_) => return Err("Unexpected Wisp plugin handshake".into()),
             };
         write_message(&connection.reply(tick(), id, accepted)?, &mut *pipe)?;
@@ -213,10 +218,7 @@ fn view(timer: Option<&Countdown>, now: Instant) -> Result<DockView, api::Error>
     let mut menu = Menu::default();
     let (icon, tooltip) = if let Some(timer) = timer {
         let seconds = seconds_left(timer.left(now));
-        menu.push(MenuItem {
-            label: Text::new("Stop")?,
-            action: Action::Plugin(STOP),
-        })?;
+        menu.push(MenuItem::new(Text::new("Stop")?, Action::Plugin(STOP)))?;
         (
             Icon::Label(Text::new(&format!(
                 "{:02}:{:02}",
@@ -226,7 +228,7 @@ fn view(timer: Option<&Countdown>, now: Instant) -> Result<DockView, api::Error>
             timer.tooltip.clone(),
         )
     } else {
-        (Icon::Timer, Text::new("Focus Timer")?)
+        (Icon::Custom(TIMER_ICON), Text::new("Focus Timer")?)
     };
     buttons.push(Button {
         icon,
@@ -234,6 +236,30 @@ fn view(timer: Option<&Countdown>, now: Instant) -> Result<DockView, api::Error>
         scroll: Some(ADJUST),
     })?;
     DockView::new(tooltip, buttons, menu)
+}
+
+fn timer_icon() -> Result<api::IconImage, api::Error> {
+    const SIDE: usize = 32;
+    let mut alpha = [0; SIDE * SIDE];
+    for (index, pixel) in alpha.iter_mut().enumerate() {
+        let x = (index % SIDE) as f32 + 0.5;
+        let y = (index / SIDE) as f32 + 0.5;
+        let mut coverage = 0;
+        for dy in [-0.375, -0.125, 0.125, 0.375] {
+            for dx in [-0.375, -0.125, 0.125, 0.375] {
+                let x = x + dx - 16.0;
+                let y = y + dy - 17.5;
+                let ring = (x * x + y * y).sqrt();
+                let body = (9.75..=12.0).contains(&ring);
+                let crown = (x.abs() < 4.0 && (-15.5..-13.0).contains(&y))
+                    || (x.abs() < 1.25 && (-14.0..-10.75).contains(&y));
+                let hand = x.abs() < 1.1 && (-7.0..=1.0).contains(&y);
+                coverage += u16::from(body || crown || hand);
+            }
+        }
+        *pixel = (coverage * 255 / 16) as u8;
+    }
+    api::IconImage::new(SIDE, api::IconFormat::Mask, &alpha)
 }
 
 fn end_time(seconds: u64) -> Result<String, Failure> {

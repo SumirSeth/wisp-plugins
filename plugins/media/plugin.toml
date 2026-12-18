@@ -4,3 +4,7 @@ name = "Media"
 description = "What's playing, with art and controls, in the dock."
 extension = "dock-section"
 executable = "wisp-media.exe"
+
+[[section]]
+id = "main"
+name = "Media"

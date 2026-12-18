@@ -130,14 +130,17 @@ fn serve(
         }
         if let Event::Request(request) = event {
             let now = tick();
-            let PluginEvent::Activate {
-                id,
-                action,
-                current: fresh,
-            } = connection.received(now, now.saturating_add(2_000), ID, request)?
-            else {
-                return Err("Unexpected Wisp plugin request".into());
-            };
+            let (id, action, fresh) =
+                match connection.received(now, now.saturating_add(2_000), ID, request)? {
+                    PluginEvent::Activate {
+                        id,
+                        action,
+                        current,
+                        ..
+                    } => (id, action, current),
+                    PluginEvent::Environment(_) | PluginEvent::Settings(_) => continue,
+                    _ => return Err("Unexpected Wisp plugin request".into()),
+                };
             let offered = fresh
                 && current
                     .as_ref()
@@ -205,7 +208,7 @@ fn view(state: media_source::State) -> Result<DockView, api::Error> {
             Some(Picture::Art(rgb)) => Art::new(media_source::ART as usize, rgb).ok(),
             _ => None,
         },
-        glyph: None,
+        icon: None,
         action: Some(Action::OpenNow),
         scroll: None,
     });
