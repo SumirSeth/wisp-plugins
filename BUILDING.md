@@ -183,7 +183,7 @@ Kani proves the critical parts for every input: all four-byte header values, tex
 
 Stateright explores two generations, one action per generation and two queued messages in each direction. It uses the production endpoint state machines with modeled OS resources. The model checks stale delivery, disable and teardown, response, timeout and cancel dispositions, and queue capacity. It also checks that a healthy boot reaches ready when protocol events run before the deadline, and that startup and action hangs reach cleanup when deadlines fire.
 
-Windows tests cover the actual pipe, job and cancellation behavior using an isolated fixture. The soak repeats 240 crash, restart and disable cycles and tests a companion that stays alive without answering. It counts child processes, threads, handles and private bytes after each batch. Transport-owned handles must reach zero. The total process handle count allows two handles of variation from the Windows runtime, and the private byte check allows up to 2 MiB of allocator retention. A separate media test checks play and pause with a muted fixture session.
+Windows tests cover the actual pipe, job and cancellation behavior using an isolated fixture. The soak repeats 240 crash, restart and disable cycles and tests a companion that stays alive without answering. It counts child processes, plugin worker and pipe-reader threads, handles and private bytes after each batch. Plugin threads and transport-owned handles must reach zero. The total process handle count allows two handles of variation from the Windows runtime, and the private byte check allows up to 2 MiB of allocator retention. A separate media test checks play and pause with a muted fixture session.
 
 ## Cost on the test machine
 
