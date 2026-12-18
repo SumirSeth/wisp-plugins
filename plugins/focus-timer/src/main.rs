@@ -15,8 +15,8 @@ const TOGGLE: u16 = 1;
 const ADJUST: u16 = 2;
 const RESET: u16 = 3;
 const START_PAUSE: u8 = 0;
-const FOCUS_MINUTES: u16 = 25;
-const BREAK_MINUTES: u16 = 5;
+/// What start or pause runs when no timer is set.
+const DEFAULT_MINUTES: u16 = 25;
 const MAX_MINUTES: u16 = 180;
 const SECONDS_PER_MINUTE: u64 = 60;
 const SCROLL_STEP: i64 = 5 * SECONDS_PER_MINUTE as i64;
@@ -286,7 +286,7 @@ fn toggle(timer: &mut Option<Countdown>, now: Instant) {
     } else {
         *timer = Some(Countdown::new(
             now,
-            u64::from(FOCUS_MINUTES) * SECONDS_PER_MINUTE,
+            u64::from(DEFAULT_MINUTES) * SECONDS_PER_MINUTE,
             false,
         ));
     }
@@ -365,17 +365,7 @@ fn tile(remaining: Option<u64>) -> Result<Tile, api::Error> {
 fn launcher_items(query: &str) -> Result<LauncherItems, api::Error> {
     let mut items = LauncherItems::default();
     let query = query.trim();
-    // Typing the keyword alone sends the keyword itself.
-    if query.eq_ignore_ascii_case("focus") {
-        items.push(LauncherItem::new(
-            Text::new("Start 25 minutes")?,
-            FOCUS_MINUTES,
-        ))?;
-        items.push(LauncherItem::new(
-            Text::new("Start 5 minute break")?,
-            BREAK_MINUTES,
-        ))?;
-    } else if let Ok(minutes @ 1..=MAX_MINUTES) = query.parse::<u16>() {
+    if let Ok(minutes @ 1..=MAX_MINUTES) = query.parse::<u16>() {
         let unit = if minutes == 1 { "minute" } else { "minutes" };
         items.push(LauncherItem::new(
             Text::new(&format!("Start {minutes} {unit}"))?,
@@ -504,17 +494,12 @@ mod tests {
     }
 
     #[test]
-    fn launcher_offers_presets_and_bounded_durations() {
-        let presets = launcher_items("FOCUS").unwrap();
-        assert_eq!(
-            presets.iter().map(|item| item.action).collect::<Vec<_>>(),
-            [25, 5]
-        );
+    fn launcher_offers_bounded_durations_only() {
         let custom = launcher_items(" 1 ").unwrap();
         let item = custom.iter().next().unwrap();
         assert_eq!(item.title.as_str(), "Start 1 minute");
         assert_eq!(item.action, 1);
-        for query in ["0", "181", "notes"] {
+        for query in ["focus", "0", "181", "notes"] {
             assert_eq!(launcher_items(query).unwrap().iter().count(), 0);
         }
     }
