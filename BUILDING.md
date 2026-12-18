@@ -109,7 +109,7 @@ Each section keeps its latest pending view and attention state. A connection acc
 
 ## Wire format
 
-Use `wisp_plugin_api::{encode, decode, payload_len}` with caller-owned buffers. A frame starts with a four-byte little-endian payload length between 2 and 20,635 bytes. The payload starts with version byte 1 and a route byte.
+Use `wisp_plugin_api::{encode, decode, payload_len}` with caller-owned buffers. A frame starts with a four-byte little-endian payload length between 2 and 22,067 bytes. The payload starts with version byte 1 and a route byte.
 
 | Tag and route | Direction | Purpose |
 | --- | --- | --- |
@@ -129,6 +129,8 @@ Wisp sends the environment after the handshake and whenever a field changes. DPI
 ## Views and icons
 
 A view has its own tooltip, optional card, one to six buttons, and up to 16 menu rows. A card can show a title, a second line, and opaque RGB artwork up to 64 ? 64 pixels. It can also use an icon when artwork is absent. Menu rows can have an icon, a check mark or a disabled state, or can be a separator. Wisp draws all of it.
+
+A section can also carry a hover card, with a title and up to eight rows of text, icon text or progress, which replaces its tooltip, and a badge, a dot or a count. Each button can carry a badge too.
 
 Register icons after acknowledging the handshake and before publishing views that reference them. Register each ID once per connection, up to 32 icons. Both formats are square and at most 48 ? 48 pixels. Masks use one alpha byte per pixel. Colour icons use four premultiplied RGBA bytes per pixel. Use `Icon::Custom(id)` for the theme's icon colour or `Icon::CustomAccent(id)` for its accent. The host scales the bitmap and applies tint to masks. It clears the cache when the connection ends. Built-in glyphs and short labels are also available.
 

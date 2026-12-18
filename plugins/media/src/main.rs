@@ -191,6 +191,7 @@ fn view(state: media_source::State) -> Result<DockView, api::Error> {
             icon,
             action: allowed.then_some(Action::Plugin(action)),
             scroll: None,
+            badge: None,
         })?;
     }
     let mut menu = Menu::default();

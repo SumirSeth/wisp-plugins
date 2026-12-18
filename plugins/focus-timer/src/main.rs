@@ -184,14 +184,16 @@ fn serve(
 
 struct Countdown {
     end: Instant,
-    tooltip: Text<{ api::MAX_TOOLTIP }>,
+    total: u64,
+    title: Text<{ api::MAX_LABEL }>,
 }
 
 impl Countdown {
     fn new(now: Instant, seconds: u64) -> Result<Self, Failure> {
         Ok(Self {
             end: now + Duration::from_secs(seconds),
-            tooltip: Text::new(&format!("Ends at {}", end_time(seconds)?))?,
+            total: seconds,
+            title: Text::new(&format!("Ends at {}", end_time(seconds)?))?,
         })
     }
 
@@ -199,9 +201,27 @@ impl Countdown {
         self.end.saturating_duration_since(now)
     }
 
+    /// The time left as a share of the timer's whole, in the protocol's steps.
+    fn fraction(&self, now: Instant) -> u16 {
+        if self.total == 0 {
+            return 0;
+        }
+        let left = seconds_left(self.left(now)).min(self.total);
+        (left * u64::from(api::PROGRESS_STEPS) / self.total) as u16
+    }
+
     fn until_next_second(&self, now: Instant, shown: u64) -> Duration {
         self.left(now)
             .saturating_sub(Duration::from_secs(shown.saturating_sub(1)))
+    }
+}
+
+/// "4:58", or "1:05:00" past an hour: no leading zero on the first field.
+fn countdown(seconds: u64) -> String {
+    if seconds >= 3600 {
+        format!("{}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60)
+    } else {
+        format!("{}:{:02}", seconds / 60, seconds % 60)
     }
 }
 
@@ -216,16 +236,19 @@ fn adjust(left: u64, notches: i16) -> u64 {
 fn view(timer: Option<&Countdown>, now: Instant) -> Result<DockView, api::Error> {
     let mut buttons = Buttons::default();
     let mut menu = Menu::default();
+    let mut hover = None;
     let (icon, tooltip) = if let Some(timer) = timer {
         let seconds = seconds_left(timer.left(now));
         menu.push(MenuItem::new(Text::new("Stop")?, Action::Plugin(STOP)))?;
+        let mut card = api::HoverCard::new(timer.title.clone());
+        card.push(api::HoverRow::Progress {
+            label: Text::new("Time left")?,
+            fraction: timer.fraction(now),
+        })?;
+        hover = Some(card);
         (
-            Icon::Label(Text::new(&format!(
-                "{:02}:{:02}",
-                seconds / 60,
-                seconds % 60
-            ))?),
-            timer.tooltip.clone(),
+            Icon::Label(Text::new(&countdown(seconds))?),
+            Text::new(timer.title.as_str())?,
         )
     } else {
         (Icon::Custom(TIMER_ICON), Text::new("Focus Timer")?)
@@ -234,8 +257,11 @@ fn view(timer: Option<&Countdown>, now: Instant) -> Result<DockView, api::Error>
         icon,
         action: None,
         scroll: Some(ADJUST),
+        badge: None,
     })?;
-    DockView::new(tooltip, buttons, menu)
+    let mut view = DockView::new(tooltip, buttons, menu)?;
+    view.hover = hover;
+    Ok(view)
 }
 
 fn timer_icon() -> Result<api::IconImage, api::Error> {
@@ -309,11 +335,21 @@ mod tests {
     }
 
     #[test]
+    fn countdown_drops_the_leading_zero() {
+        assert_eq!(countdown(298), "4:58");
+        assert_eq!(countdown(65), "1:05");
+        assert_eq!(countdown(3900), "1:05:00");
+        assert_eq!(countdown(3600), "1:00:00");
+        assert_eq!(countdown(0), "0:00");
+    }
+
+    #[test]
     fn ticks_at_the_next_displayed_second() {
         let now = Instant::now();
         let timer = Countdown {
             end: now + Duration::from_millis(2_300),
-            tooltip: Text::new("Ends at 10:00").unwrap(),
+            total: 3,
+            title: Text::new("Ends at 10:00").unwrap(),
         };
         assert_eq!(seconds_left(timer.left(now)), 3);
         assert_eq!(timer.until_next_second(now, 3), Duration::from_millis(300));
