@@ -6,8 +6,7 @@ use std::time::{Duration, Instant};
 
 use wisp_plugin_api::{
     self as api, Action, Button, Buttons, ClockFace, ClockInput, DockView, HoverCard, HoverRow,
-    Icon, LauncherItem, LauncherItems, Menu, MenuItem, Message, Route, Section, Text, Tile,
-    TileIndex, TileState,
+    Icon, LauncherItem, LauncherItems, Menu, MenuItem, Message, Route, Section, Text,
     lifecycle::{Plugin, PluginEvent},
 };
 
@@ -88,7 +87,6 @@ fn serve(
     tick: impl Fn() -> u64,
 ) -> Result<(), Failure> {
     let mut state = TimerState::default();
-    let mut shown_tile = None;
     let mut shown_clock = None;
     let mut shown_section = None;
     let mut section_attention = false;
@@ -116,12 +114,15 @@ fn serve(
         }
 
         let display = state.timer.as_ref().map(|timer| timer.display(now));
-        if shown_clock != Some((display, state.attention)) {
-            shown_clock = Some((display, state.attention));
-            write_message(
-                &connection.clock_view(clock_face(display, state.attention)?)?,
-                &mut pipe,
-            )?;
+        // With the dock icon on, the timer shows there instead of on the clock.
+        let clock = (!state.dock_icon).then_some((display, state.attention));
+        if shown_clock != Some(clock) {
+            shown_clock = Some(clock);
+            let face = match clock {
+                Some((display, attention)) => clock_face(display, attention)?,
+                None => None,
+            };
+            write_message(&connection.clock_view(face)?, &mut pipe)?;
         }
 
         let section = state.dock_icon.then_some(display);
@@ -134,17 +135,6 @@ fn serve(
             if state.dock_icon {
                 write_message(&connection.attention(section_attention)?, &mut pipe)?;
             }
-        }
-
-        if shown_tile != Some(display) {
-            shown_tile = Some(display);
-            write_message(
-                &connection.tile_view(
-                    TileIndex::FIRST,
-                    Some(tile(display.map(|display| display.seconds))?),
-                )?,
-                &mut pipe,
-            )?;
         }
 
         request = match state
@@ -229,15 +219,6 @@ impl TimerState {
                 ..
             } => {
                 self.timer = None;
-                (id, true)
-            }
-            PluginEvent::TileActivate {
-                tile: TileIndex::FIRST,
-                id,
-                action: TOGGLE,
-                ..
-            } => {
-                toggle(&mut self.timer, now);
                 (id, true)
             }
             PluginEvent::Shortcut { id, shortcut } => {
@@ -448,16 +429,6 @@ fn view(display: Option<Display>) -> Result<DockView, api::Error> {
     Ok(view)
 }
 
-fn tile(remaining: Option<u64>) -> Result<Tile, api::Error> {
-    let mut tile = Tile::new(Text::new("Focus Timer")?);
-    tile.icon = Some(Icon::Timer);
-    tile.action = Some(TOGGLE);
-    if let Some(seconds) = remaining {
-        tile.state = TileState::Value(Text::new(&countdown(seconds))?);
-    }
-    Ok(tile)
-}
-
 fn launcher_items(query: &str) -> Result<LauncherItems, api::Error> {
     let mut items = LauncherItems::default();
     let query = query.trim();
@@ -517,7 +488,7 @@ mod tests {
     }
 
     #[test]
-    fn launcher_tile_and_shortcut_share_the_countdown() {
+    fn launcher_and_shortcut_share_the_countdown() {
         let mut plugin = Plugin::connected(5_000);
         let init = Message::V01(Route::Initialize {
             id: api::Number::MIN,
@@ -529,7 +500,6 @@ mod tests {
         plugin.reply(0, id, true).unwrap();
 
         let query = api::Number::new(8).unwrap();
-        let tile_click = api::Number::new(2).unwrap();
         let shortcut = api::Number::new(3).unwrap();
         let (send, requests) = mpsc::channel();
         let queue = |route| send.send(Message::V01(route)).unwrap();
@@ -545,12 +515,6 @@ mod tests {
         queue(Route::OpenResult {
             id: query,
             action: 5,
-        });
-        queue(Route::TileActivate {
-            tile: TileIndex::FIRST,
-            id: tile_click,
-            revision: api::Number::new(2).unwrap(),
-            action: TOGGLE,
         });
         queue(Route::Shortcut {
             id: shortcut,
@@ -580,18 +544,12 @@ mod tests {
                 Route::Activated {
                     id, accepted: true, ..
                 }
-                | Route::TileActivated {
-                    id, accepted: true, ..
-                }
                 | Route::ShortcutDone { id } => replies.push(id),
                 _ => {}
             }
         }
-        assert_eq!(replies, [query, query, tile_click, shortcut]);
-        assert_eq!(
-            statuses,
-            ["Focus Timer", "5:00 left", "5:00 paused", "5:00 left"]
-        );
+        assert_eq!(replies, [query, query, shortcut]);
+        assert_eq!(statuses, ["Focus Timer", "5:00 left", "5:00 paused"]);
     }
 
     #[test]
@@ -676,7 +634,15 @@ mod tests {
         }
         assert_eq!(
             faces,
-            [None, Some("5:00".into()), Some("5:00".into()), None]
+            [
+                None,
+                Some("5:00".into()),
+                Some("5:00".into()),
+                // The dock icon takes the timer off the clock, then gives it back.
+                None,
+                Some("5:00".into()),
+                None
+            ]
         );
         assert_eq!(sections, [Some("5:00 paused".into()), None]);
         assert_eq!(replies, [2, 3, 4]);

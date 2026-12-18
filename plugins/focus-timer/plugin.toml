@@ -1,5 +1,5 @@
 id = "focus-timer@wisp"
-version = "0.3.0"
+version = "0.3.1"
 name = "Focus Timer"
 description = "Set a countdown from the dock."
 extension = "dock-section"
@@ -13,10 +13,6 @@ name = "Focus Timer"
 [[shortcut]]
 id = "start-pause"
 name = "Start or pause"
-
-[[tile]]
-id = "timer"
-name = "Focus Timer"
 
 [[setting]]
 key = "dock-icon"
