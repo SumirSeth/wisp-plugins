@@ -1,0 +1,6 @@
+id = "focus-timer@wisp"
+name = "Focus Timer"
+description = "Set a countdown from the dock."
+extension = "dock-section"
+api = "0.2"
+executable = "wisp-focus.exe"
