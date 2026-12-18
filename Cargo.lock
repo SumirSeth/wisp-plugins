@@ -190,7 +190,7 @@ dependencies = [
 [[package]]
 name = "wisp-plugin-api"
 version = "0.1.0"
-source = "git+https://github.com/SumirSeth/wisp.git?rev=0206ab2b319588a3b225298af97216ff6292913b#0206ab2b319588a3b225298af97216ff6292913b"
+source = "git+https://github.com/SumirSeth/wisp.git?rev=ae9654c4b76d1f353fbfff6b65a0d90af7d5c1a5#ae9654c4b76d1f353fbfff6b65a0d90af7d5c1a5"
 
 [[package]]
 name = "wisp-pulse"
