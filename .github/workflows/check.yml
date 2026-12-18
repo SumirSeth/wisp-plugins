@@ -2,7 +2,7 @@ name: check
 
 on:
   push:
-    branches: [main, plugins-v1-protocol, plugins-clock, media-hover2, lab-plugins]
+    branches: [main, plugins-v1-protocol, plugins-clock, media-hover2, lab-plugins, lab-plugins-fixes]
   pull_request:
 
 permissions:
