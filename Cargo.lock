@@ -166,4 +166,4 @@ dependencies = [
 [[package]]
 name = "wisp-plugin-api"
 version = "0.1.0"
-source = "git+https://github.com/SumirSeth/wisp.git?rev=45dc4309510aeda72796b6bb45a8f26c48fd4e69#45dc4309510aeda72796b6bb45a8f26c48fd4e69"
+source = "git+https://github.com/SumirSeth/wisp.git?rev=cf1c5cab60c3c5598389985ff6c806105f7d9f21#cf1c5cab60c3c5598389985ff6c806105f7d9f21"
