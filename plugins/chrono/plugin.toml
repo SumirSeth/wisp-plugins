@@ -1,5 +1,5 @@
 id = "chrono@lab"
-version = "0.2.0"
+version = "0.2.1"
 api = "0.1"
 name = "Chrono"
 description = "A world clock on the clock face, with zones from the launcher."

@@ -151,7 +151,8 @@ fn serve(
                 pad.apply(&environment);
                 changed = true;
             }
-            PluginEvent::ClockActivate { id, .. } => {
+            PluginEvent::ClockActivate { id, .. }
+            | PluginEvent::NotificationActivate { id, .. } => {
                 write_message(&connection.reply(tick(), id, false)?, &mut pipe)?;
             }
             PluginEvent::Query { id, .. } => {
@@ -298,12 +299,7 @@ impl Pad {
         )?;
         view.card = Some(api::Card {
             title: Text::new(&clip(&shown, api::MAX_TITLE))?,
-            subtitle: self
-                .show_count
-                .then(|| Text::new(&position))
-                .transpose()
-                .ok()
-                .flatten(),
+            subtitle: Text::optional(if self.show_count { &position } else { "" }),
             app: None,
             art: note_art(self),
             icon: None,
@@ -332,7 +328,7 @@ impl Pad {
 
     fn tile(&self) -> Result<Tile, api::Error> {
         let mut tile = Tile::new(Text::new("Note")?);
-        tile.icon = Text::new("#").ok().map(Icon::Label);
+        tile.icon = Some(Icon::Note);
         tile.state = if self.show_count {
             TileState::Value(Text::new(&clip(
                 &format!("{}/{}", self.index + 1, self.notes.len()),

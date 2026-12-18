@@ -1,5 +1,5 @@
 id = "notes@lab"
-version = "0.1.0"
+version = "0.1.1"
 api = "0.1"
 name = "Quick Notes"
 description = "A tiny stack of notes in the dock and in Now."

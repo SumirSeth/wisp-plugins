@@ -202,7 +202,7 @@ fn view(state: media_source::State) -> Result<DockView, api::Error> {
         Text::new(&text(&state.title, api::MAX_LABEL)).or_else(|_| Text::new("Now playing"))?;
     let mut hover = HoverCard::new(hover_title);
     for value in [&state.artist, &state.album] {
-        if let Ok(line) = Text::new(&text(value, api::MAX_LABEL)) {
+        if let Some(line) = Text::optional(&text(value, api::MAX_LABEL)) {
             hover.push(HoverRow::Line { text: line })?;
         }
     }
@@ -220,7 +220,7 @@ fn view(state: media_source::State) -> Result<DockView, api::Error> {
         // A logo in place of art is often the browser's, not the site's, so
         // the card shows its music note instead of either.
         app: (state.picture != Some(Picture::Logo))
-            .then(|| Text::new(&text(&state.app_id, api::MAX_APP_ID)).ok())
+            .then(|| Text::optional(&text(&state.app_id, api::MAX_APP_ID)))
             .flatten(),
         art: match &state.picture {
             Some(Picture::Art(rgb)) => Art::new(media_source::ART as usize, rgb).ok(),

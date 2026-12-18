@@ -6,9 +6,9 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use wisp_plugin_api::{
-    self as api, Action, Art, Button, Buttons, ClockFace, ClockInput, DockView, HoverCard,
-    HoverRow, Icon, LauncherItem, LauncherItems, Menu, MenuItem, Message, Route, Section,
-    SettingValue, Settings, Text,
+    self as api, Action, Art, ClockFace, ClockInput, DockView, HoverCard, HoverRow, Icon,
+    LauncherItem, LauncherItems, Menu, MenuItem, Message, Route, Section, SettingValue, Settings,
+    Text,
     lifecycle::{Plugin, PluginEvent},
 };
 
@@ -248,13 +248,6 @@ impl App {
     fn view(&self, clock: Clock) -> Result<DockView, api::Error> {
         let time = self.time_text(clock);
         let zone = ZONES[self.zone].name;
-        let mut buttons = Buttons::default();
-        buttons.push(Button {
-            icon: Icon::Timer,
-            action: Some(Action::Plugin(CYCLE)),
-            scroll: Some(CYCLE),
-            badge: self.attention.then_some(api::Badge::Dot),
-        })?;
         let mut menu = Menu::default();
         menu.push(MenuItem::new(
             Text::new("Next time zone")?,
@@ -271,20 +264,21 @@ impl App {
             checked: self.hour12,
             disabled: false,
         })?;
-        let mut view = DockView::new(
-            Text::new(&clip(&format!("Chrono: {zone} {time}"), api::MAX_TOOLTIP))?,
-            buttons,
-            menu,
-        )?;
-        view.card = Some(api::Card {
+        let card = api::Card {
             title: Text::new(zone)?,
-            subtitle: Text::new(&time).ok(),
+            subtitle: Text::optional(&time),
             app: None,
             art: clock_art(self.look),
             icon: None,
             action: Some(Action::Plugin(CYCLE)),
-            scroll: None,
-        });
+            scroll: Some(CYCLE),
+        };
+        let mut view = DockView::card_only(
+            Text::new(&clip(&format!("Chrono: {zone} {time}"), api::MAX_TOOLTIP))?,
+            card,
+            menu,
+        );
+        view.badge = self.attention.then_some(api::Badge::Dot);
         let mut hover = HoverCard::new(Text::new(zone)?);
         hover.push(HoverRow::Text {
             label: Text::new("Time")?,
@@ -316,7 +310,7 @@ impl App {
                 Text::new(&clip(&title, api::MAX_LAUNCHER_TITLE))?,
                 u16::try_from(index + 1).unwrap_or(u16::MAX),
             );
-            item.subtitle = Text::new("Set the clock to this zone").ok();
+            item.subtitle = Text::optional("Set the clock to this zone");
             item.icon = Some(Icon::Timer);
             items.push(item)?;
         }
@@ -424,7 +418,7 @@ impl App {
                 view = true;
                 face = true;
             }
-            PluginEvent::TileActivate { id, .. } => {
+            PluginEvent::TileActivate { id, .. } | PluginEvent::NotificationActivate { id, .. } => {
                 write_message(&connection.reply(tick(), id, false)?, &mut pipe)?;
             }
             PluginEvent::Initialize(_) => return Err("Unexpected Wisp plugin handshake".into()),

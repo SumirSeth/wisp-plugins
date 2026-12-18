@@ -13,9 +13,9 @@ use windows::Win32::{
     },
 };
 use wisp_plugin_api::{
-    self as api, Action, Art, Badge, Button, Buttons, Card, DockView, HoverCard, HoverIcon,
-    HoverRow, Icon, IconFormat, IconImage, Menu, MenuItem, Message, Section, SettingValue,
-    Settings, Text, Tile, TileIndex, TileState,
+    self as api, Action, Art, Badge, Button, Buttons, Card, DockView, HoverCard, HoverRow, Icon,
+    IconFormat, IconImage, Menu, MenuItem, Message, Section, SettingValue, Settings, Text, Tile,
+    TileIndex, TileState,
     lifecycle::{Plugin, PluginEvent},
 };
 
@@ -132,11 +132,10 @@ fn serve(
                 )?,
                 &mut pipe,
             )?;
-            if !app.look.reduced_motion {
-                write_message(
-                    &connection.section_attention(Section::FIRST, true)?,
-                    &mut pipe,
-                )?;
+            if !app.look.reduced_motion
+                && let Some(message) = connection.attention(true)?
+            {
+                write_message(&message, &mut pipe)?;
             }
         }
         let wait = next_sample.saturating_duration_since(now());
@@ -148,11 +147,10 @@ fn serve(
                 if outcome.reschedule {
                     next_sample = now();
                 }
-                if outcome.clear_attention {
-                    write_message(
-                        &connection.section_attention(Section::FIRST, false)?,
-                        &mut pipe,
-                    )?;
+                if outcome.clear_attention
+                    && let Some(message) = connection.attention(false)?
+                {
+                    write_message(&message, &mut pipe)?;
                 }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -414,7 +412,7 @@ impl App {
             value: Text::new(&self.options.unit.text(cpu))?,
         })?;
         card.push(HoverRow::IconText {
-            icon: HoverIcon::Custom(CPU_ICON),
+            icon: Icon::Custom(CPU_ICON),
             text: Text::new(if self.high {
                 "Above the warn line"
             } else {
@@ -525,7 +523,7 @@ impl App {
         )?;
         view.card = Some(Card {
             title: Text::new("CPU")?,
-            subtitle: Text::new(&shown).ok(),
+            subtitle: Text::optional(&shown),
             app: None,
             art: self.art(cpu),
             icon: Some(Icon::Custom(CPU_ICON)),
@@ -671,6 +669,12 @@ impl App {
                 }
                 write_message(&connection.reply(tick(), id, accepted)?, &mut pipe)?;
             }
+            PluginEvent::NotificationActivate { id, action } => {
+                let accepted = action == REFRESH_CPU;
+                outcome.reschedule = accepted;
+                outcome.clear_attention = accepted;
+                write_message(&connection.reply(tick(), id, accepted)?, &mut pipe)?;
+            }
             PluginEvent::Shortcut { id, .. } => {
                 write_message(&connection.shortcut_reply(tick(), id)?, &mut pipe)?;
                 write_message(
@@ -684,11 +688,10 @@ impl App {
                     )?,
                     &mut pipe,
                 )?;
-                if !self.look.reduced_motion {
-                    write_message(
-                        &connection.section_attention(Section::FIRST, true)?,
-                        &mut pipe,
-                    )?;
+                if !self.look.reduced_motion
+                    && let Some(message) = connection.attention(true)?
+                {
+                    write_message(&message, &mut pipe)?;
                 }
             }
             PluginEvent::Settings(settings) => {
@@ -748,6 +751,9 @@ fn publish(
     if shown.cpu.as_ref() != Some(&cpu) {
         shown.cpu = Some(cpu.clone());
         write_message(&connection.section_view(Section::FIRST, cpu)?, &mut pipe)?;
+        if let Some(message) = connection.take_attention(Section::FIRST) {
+            write_message(&message, &mut pipe)?;
+        }
     }
     let memory = Section::new(1).unwrap_or(Section::FIRST);
     let memory_view = Some(app.memory_view()?);

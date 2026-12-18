@@ -126,14 +126,18 @@ fn serve(
         }
 
         let section = state.dock_icon.then_some(display);
+        let attention = state.dock_icon && state.attention;
+        if section_attention != attention {
+            section_attention = attention;
+            if let Some(message) = connection.attention(attention)? {
+                write_message(&message, &mut pipe)?;
+            }
+        }
         if shown_section != section {
             shown_section = section;
             write_message(&connection.view(section.map(view).transpose()?)?, &mut pipe)?;
-        }
-        if section_attention != (state.dock_icon && state.attention) {
-            section_attention = state.dock_icon && state.attention;
-            if state.dock_icon {
-                write_message(&connection.attention(section_attention)?, &mut pipe)?;
+            if let Some(message) = connection.take_attention(api::Section::FIRST) {
+                write_message(&message, &mut pipe)?;
             }
         }
 
@@ -254,7 +258,8 @@ impl TimerState {
             }
             PluginEvent::Activate { id, .. }
             | PluginEvent::Scroll { id, .. }
-            | PluginEvent::TileActivate { id, .. } => (id, false),
+            | PluginEvent::TileActivate { id, .. }
+            | PluginEvent::NotificationActivate { id, .. } => (id, false),
             PluginEvent::Settings(settings) => {
                 self.dock_icon = settings.iter().any(|(key, value)| {
                     key == "dock-icon" && *value == api::SettingValue::Toggle(true)

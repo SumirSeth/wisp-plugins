@@ -1,5 +1,5 @@
 id = "dice@lab"
-version = "0.1.0"
+version = "0.1.1"
 api = "0.1"
 name = "Dice Bag"
 description = "Roll dice or flip a coin from the dock or the launcher."

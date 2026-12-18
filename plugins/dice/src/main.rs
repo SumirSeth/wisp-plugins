@@ -5,9 +5,9 @@ use std::sync::mpsc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use wisp_plugin_api::{
-    self as api, Action, Art, Badge, Button, Buttons, DockView, HoverCard, HoverIcon, HoverRow,
-    Icon, LauncherItem, LauncherItems, Menu, MenuItem, Message, Route, Section, Text, Tile,
-    TileIndex, TileState,
+    self as api, Action, Art, Badge, Button, Buttons, DockView, HoverCard, HoverRow, Icon,
+    LauncherItem, LauncherItems, Menu, MenuItem, Message, Route, Section, Text, Tile, TileIndex,
+    TileState,
     lifecycle::{Plugin, PluginEvent},
 };
 
@@ -142,6 +142,13 @@ fn serve(
                 let accepted = current && action == ROLL && bag.last.is_some();
                 write_message(&connection.reply(tick(), id, accepted)?, &mut pipe)?;
                 changed = accepted;
+            }
+            PluginEvent::NotificationActivate { id, action } => {
+                let accepted = action == FLIP && bag.act(action, luck);
+                write_message(&connection.reply(tick(), id, accepted)?, &mut pipe)?;
+                if accepted {
+                    publish(&bag, &look, connection, &mut pipe)?;
+                }
             }
             PluginEvent::Shortcut { id, .. } => {
                 bag.roll(Spec::Dice { count: 2, sides: 6 }, luck);
@@ -356,8 +363,8 @@ impl Bag {
                 ))?,
                 u16::try_from(index + 1).unwrap_or(u16::MAX),
             );
-            item.subtitle = Text::new(spec.hint()).ok();
-            item.icon = Text::new(spec.short()).ok().map(Icon::Label);
+            item.subtitle = Text::optional(spec.hint());
+            item.icon = Text::optional(spec.short()).map(Icon::Label);
             items.push(item)?;
         }
         Ok(items)
@@ -369,8 +376,11 @@ impl Bag {
         };
         Ok(Some(connection.notify(
             Text::new("Dice Bag")?,
-            Text::new(&clip(&last.summary(), api::MAX_NOTICE))?,
-            Some(ROLL),
+            Text::new(&clip(
+                &format!("{} Click to flip a coin.", last.summary()),
+                api::MAX_NOTICE,
+            ))?,
+            Some(FLIP),
         )?))
     }
 
@@ -442,7 +452,7 @@ impl Bag {
         })?;
         if let Some(last) = &self.last {
             hover.push(HoverRow::IconText {
-                icon: HoverIcon::Label(Text::new(last.spec.short())?),
+                icon: Icon::Label(Text::new(last.spec.short())?),
                 text: Text::new(&clip(&last.summary(), api::MAX_LABEL))?,
             })?;
             hover.push(HoverRow::Line {
@@ -470,7 +480,7 @@ impl Bag {
 
     fn tile(&self) -> Result<Tile, api::Error> {
         let mut tile = Tile::new(Text::new("Last roll")?);
-        tile.icon = Text::new("d6").ok().map(Icon::Label);
+        tile.icon = Some(Icon::Game);
         tile.state = match &self.last {
             Some(last) => TileState::Value(Text::new(&clip(&last.summary(), api::MAX_TILE_TEXT))?),
             None => TileState::Off,
