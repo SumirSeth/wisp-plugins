@@ -1,0 +1,24 @@
+# Package version: 0.2.0
+id = "focus-timer@wisp"
+name = "Focus Timer"
+description = "Set a countdown from the dock."
+extension = "dock-section"
+api = "0.1"
+executable = "wisp-focus.exe"
+
+[[section]]
+id = "main"
+name = "Focus Timer"
+
+[[shortcut]]
+id = "start-pause"
+name = "Start or pause"
+
+[[tile]]
+id = "timer"
+name = "Focus Timer"
+
+[launcher]
+name = "Focus Timer"
+keyword = "focus"
+global = true

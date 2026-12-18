@@ -12,7 +12,8 @@ use std::time::Instant;
 use media_source::Picture;
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
 use wisp_plugin_api::{
-    self as api, Action, Art, Button, Buttons, Card, DockView, Icon, Menu, MenuItem, Message, Text,
+    self as api, Action, Art, Button, Buttons, Card, DockView, HoverCard, HoverRow, Icon, Menu,
+    MenuItem, Message, Text,
     lifecycle::{Plugin, PluginEvent},
 };
 
@@ -130,14 +131,17 @@ fn serve(
         }
         if let Event::Request(request) = event {
             let now = tick();
-            let PluginEvent::Activate {
-                id,
-                action,
-                current: fresh,
-            } = connection.received(now, now.saturating_add(2_000), ID, request)?
-            else {
-                return Err("Unexpected Wisp plugin request".into());
-            };
+            let (id, action, fresh) =
+                match connection.received(now, now.saturating_add(2_000), ID, request)? {
+                    PluginEvent::Activate {
+                        id,
+                        action,
+                        current,
+                        ..
+                    } => (id, action, current),
+                    PluginEvent::Environment(_) | PluginEvent::Settings(_) => continue,
+                    _ => return Err("Unexpected Wisp plugin request".into()),
+                };
             let offered = fresh
                 && current
                     .as_ref()
@@ -187,11 +191,31 @@ fn view(state: media_source::State) -> Result<DockView, api::Error> {
         buttons.push(Button {
             icon,
             action: allowed.then_some(Action::Plugin(action)),
+            scroll: None,
+            badge: None,
         })?;
     }
     let mut menu = Menu::default();
     menu.push(MenuItem::default())?;
     let mut view = DockView::new(Text::new(&text(&tooltip, api::MAX_TOOLTIP))?, buttons, menu)?;
+    let hover_title =
+        Text::new(&text(&state.title, api::MAX_LABEL)).or_else(|_| Text::new("Now playing"))?;
+    let mut hover = HoverCard::new(hover_title);
+    for (label, value) in [("Artist", &state.artist), ("Album", &state.album)] {
+        if let Ok(value) = Text::new(&text(value, api::MAX_LABEL)) {
+            hover.push(HoverRow::Text {
+                label: Text::new(label)?,
+                value,
+            })?;
+        }
+    }
+    if let Some(fraction) = state.progress {
+        hover.push(HoverRow::Progress {
+            label: Text::new("Playback")?,
+            fraction,
+        })?;
+    }
+    view.hover = Some(hover);
     view.card = Some(Card {
         title,
         subtitle,
@@ -204,7 +228,9 @@ fn view(state: media_source::State) -> Result<DockView, api::Error> {
             Some(Picture::Art(rgb)) => Art::new(media_source::ART as usize, rgb).ok(),
             _ => None,
         },
+        icon: None,
         action: Some(Action::OpenNow),
+        scroll: None,
     });
     Ok(view)
 }
@@ -217,5 +243,44 @@ fn action_from_id(id: u16) -> Option<media_source::Action> {
         PREVIOUS => Some(Previous),
         NEXT => Some(Next),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hover_shows_track_metadata_and_optional_progress() {
+        let mut fake = media_source::State {
+            title: "Track".into(),
+            artist: "Artist name".into(),
+            album: "Album name".into(),
+            progress: Some(250),
+            app_id: "fixture.exe".into(),
+            playing: true,
+            can_toggle: true,
+            can_next: true,
+            can_previous: true,
+            picture: None,
+        };
+        let first = view(fake.clone()).unwrap();
+        let card = first.hover.unwrap();
+        assert_eq!(card.title.as_str(), "Track");
+        let mut rows = card.rows();
+        for (expected_label, expected_value) in [("Artist", "Artist name"), ("Album", "Album name")]
+        {
+            assert!(matches!(rows.next(), Some(HoverRow::Text { label, value })
+                if label.as_str() == expected_label && value.as_str() == expected_value));
+        }
+        assert!(matches!(
+            rows.next(),
+            Some(HoverRow::Progress { fraction: 250, .. })
+        ));
+        assert!(rows.next().is_none());
+
+        fake.album.clear();
+        fake.progress = None;
+        assert_eq!(view(fake).unwrap().hover.unwrap().rows().len(), 1);
     }
 }

@@ -1,6 +1,11 @@
+# Package version: 0.2.0
 id = "media@wisp"
 api = "0.1"
 name = "Media"
 description = "What's playing, with art and controls, in the dock."
 extension = "dock-section"
 executable = "wisp-media.exe"
+
+[[section]]
+id = "main"
+name = "Media"

@@ -148,8 +148,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "wisp-focus"
+version = "0.2.0"
+dependencies = [
+ "windows",
+ "wisp-plugin-api",
+]
+
+[[package]]
 name = "wisp-media"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "windows",
  "wisp-plugin-api",
@@ -158,4 +166,4 @@ dependencies = [
 [[package]]
 name = "wisp-plugin-api"
 version = "0.1.0"
-source = "git+https://github.com/SumirSeth/wisp.git?rev=6651666fa747a7e68567b025cbe427ebf8a36583#6651666fa747a7e68567b025cbe427ebf8a36583"
+source = "git+https://github.com/SumirSeth/wisp.git?rev=b64dcabade41ed7198a0fb74ac432ad31fd11d2b#b64dcabade41ed7198a0fb74ac432ad31fd11d2b"

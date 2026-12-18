@@ -15,6 +15,7 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionManager as Manager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
     MediaPropertiesChangedEventArgs, PlaybackInfoChangedEventArgs,
+    TimelinePropertiesChangedEventArgs,
 };
 use windows::Storage::Streams::{
     Buffer, DataReader, DataWriter, InMemoryRandomAccessStream, InputStreamOptions,
@@ -34,6 +35,8 @@ pub enum Action {
 pub struct State {
     pub title: String,
     pub artist: String,
+    pub album: String,
+    pub progress: Option<u16>,
     /// The session's raw app id, such as "Spotify.exe" or a package family name.
     pub app_id: String,
     pub playing: bool,
@@ -64,6 +67,7 @@ pub struct Media {
     session: Option<Session>,
     properties_token: Option<i64>,
     playback_token: Option<i64>,
+    timeline_token: Option<i64>,
     /// The last thumbnail and a hash of the encoded image it came from, so play
     /// and pause do not decode it again.
     art: Option<(u64, Option<Picture>)>,
@@ -86,6 +90,7 @@ impl Media {
             session: None,
             properties_token: None,
             playback_token: None,
+            timeline_token: None,
             art: None,
         })
     }
@@ -190,6 +195,13 @@ impl Media {
                 ))
                 .ok();
         }
+        if self.timeline_token.is_none() {
+            self.timeline_token = session
+                .TimelinePropertiesChanged(&wake::<Session, TimelinePropertiesChangedEventArgs>(
+                    self.changed.clone(),
+                ))
+                .ok();
+        }
     }
 
     fn unsubscribe(&mut self) {
@@ -201,6 +213,9 @@ impl Media {
         }
         if let Some(token) = self.playback_token.take() {
             let _ = session.RemovePlaybackInfoChanged(token);
+        }
+        if let Some(token) = self.timeline_token.take() {
+            let _ = session.RemoveTimelinePropertiesChanged(token);
         }
     }
 }
@@ -257,6 +272,17 @@ fn read(session: &Session, cache: &mut Option<(u64, Option<Picture>)>) -> Option
         .as_ref()
         .map(|properties| text(properties.Artist()))
         .unwrap_or_default();
+    let album = properties
+        .as_ref()
+        .map(|properties| text(properties.AlbumTitle()))
+        .unwrap_or_default();
+    let progress = session.GetTimelineProperties().ok().and_then(|timeline| {
+        progress_fraction(
+            timeline.StartTime().ok()?.Duration,
+            timeline.EndTime().ok()?.Duration,
+            timeline.Position().ok()?.Duration,
+        )
+    });
     let app_id = text(session.SourceAppUserModelId());
     // Browsers send the site's icon first and the artwork once it loads,
     // under the same title, so the image itself decides when to decode again.
@@ -275,6 +301,8 @@ fn read(session: &Session, cache: &mut Option<(u64, Option<Picture>)>) -> Option
     Some(State {
         title,
         artist,
+        album,
+        progress,
         app_id,
         picture,
         playing,
@@ -293,6 +321,15 @@ fn read(session: &Session, cache: &mut Option<(u64, Option<Picture>)>) -> Option
             .as_ref()
             .is_some_and(|controls| controls.IsPreviousEnabled().unwrap_or(false)),
     })
+}
+
+fn progress_fraction(start: i64, end: i64, position: i64) -> Option<u16> {
+    if end <= start {
+        return None;
+    }
+    let elapsed = i128::from(position.clamp(start, end)) - i128::from(start);
+    let duration = i128::from(end) - i128::from(start);
+    Some((elapsed * i128::from(wisp_plugin_api::PROGRESS_STEPS) / duration) as u16)
 }
 
 /// The largest thumbnail read, in bytes. Album art is far smaller.
@@ -426,5 +463,15 @@ mod tests {
         ] {
             assert_eq!(playing(hidden), None);
         }
+    }
+
+    #[test]
+    fn timeline_requires_a_duration_and_clamps_the_position() {
+        assert_eq!(progress_fraction(10, 50, 20), Some(250));
+        assert_eq!(progress_fraction(10, 50, 5), Some(0));
+        assert_eq!(progress_fraction(10, 50, 55), Some(1000));
+        assert_eq!(progress_fraction(0, 0, 0), None);
+        assert_eq!(progress_fraction(50, 10, 20), None);
+        assert_eq!(progress_fraction(i64::MIN, i64::MAX, 0), Some(500));
     }
 }
