@@ -185,6 +185,10 @@ fn serve(
                             shown = None;
                         } else {
                             timer = Some(Countdown::new(now, step as u64)?);
+                            if attention {
+                                write_message(&connection.attention(false)?, &mut *pipe)?;
+                                attention = false;
+                            }
                         }
                     }
                     write_message(&connection.shortcut_reply(tick(), id)?, &mut *pipe)?;
