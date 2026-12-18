@@ -365,7 +365,7 @@ fn tile(remaining: Option<u64>) -> Result<Tile, api::Error> {
 fn launcher_items(query: &str) -> Result<LauncherItems, api::Error> {
     let mut items = LauncherItems::default();
     let query = query.trim();
-    // The host sends the bare keyword only through the global query route.
+    // Typing the keyword alone sends the keyword itself.
     if query.eq_ignore_ascii_case("focus") {
         items.push(LauncherItem::new(
             Text::new("Start 25 minutes")?,

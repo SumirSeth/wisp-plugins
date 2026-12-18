@@ -21,4 +21,3 @@ name = "Focus Timer"
 [launcher]
 name = "Focus Timer"
 keyword = "focus"
-global = true

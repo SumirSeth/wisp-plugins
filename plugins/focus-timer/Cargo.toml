@@ -5,5 +5,5 @@ edition = "2024"
 publish = false
 
 [dependencies]
-wisp-plugin-api = { git = "https://github.com/SumirSeth/wisp.git", rev = "b64dcabade41ed7198a0fb74ac432ad31fd11d2b" }
+wisp-plugin-api = { git = "https://github.com/SumirSeth/wisp.git", rev = "4bc919d63c3e9d72bcda2994c366e0672c377095" }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Threading"] }
