@@ -36,7 +36,10 @@ pub struct State {
     pub title: String,
     pub artist: String,
     pub album: String,
-    pub progress: Option<u16>,
+    /// Playback position and length in milliseconds. A zero duration means
+    /// the session did not report a usable timeline.
+    pub position_ms: u32,
+    pub duration_ms: u32,
     /// The session's raw app id, such as "Spotify.exe" or a package family name.
     pub app_id: String,
     pub playing: bool,
@@ -276,13 +279,18 @@ fn read(session: &Session, cache: &mut Option<(u64, Option<Picture>)>) -> Option
         .as_ref()
         .map(|properties| text(properties.AlbumTitle()))
         .unwrap_or_default();
-    let progress = session.GetTimelineProperties().ok().and_then(|timeline| {
-        progress_fraction(
-            timeline.StartTime().ok()?.Duration,
-            timeline.EndTime().ok()?.Duration,
-            timeline.Position().ok()?.Duration,
-        )
-    });
+    let (position_ms, duration_ms) = session
+        .GetTimelineProperties()
+        .ok()
+        .map(|timeline| {
+            (
+                timeline.StartTime().ok().map(|value| value.Duration),
+                timeline.EndTime().ok().map(|value| value.Duration),
+                timeline.Position().ok().map(|value| value.Duration),
+            )
+        })
+        .and_then(|(start, end, position)| playback_timeline(start?, end?, position?))
+        .unwrap_or((0, 0));
     let app_id = text(session.SourceAppUserModelId());
     // Browsers send the site's icon first and the artwork once it loads,
     // under the same title, so the image itself decides when to decode again.
@@ -302,7 +310,8 @@ fn read(session: &Session, cache: &mut Option<(u64, Option<Picture>)>) -> Option
         title,
         artist,
         album,
-        progress,
+        position_ms,
+        duration_ms,
         app_id,
         picture,
         playing,
@@ -323,13 +332,23 @@ fn read(session: &Session, cache: &mut Option<(u64, Option<Picture>)>) -> Option
     })
 }
 
-fn progress_fraction(start: i64, end: i64, position: i64) -> Option<u16> {
+/// WinRT timeline values are in 100-nanosecond ticks.
+const TICKS_PER_MS: i64 = 10_000;
+
+/// Milliseconds into the timeline and its total length, clamped to the range
+/// the API carries. A timeline with no length becomes `(0, 0)`.
+fn playback_timeline(start: i64, end: i64, position: i64) -> Option<(u32, u32)> {
     if end <= start {
         return None;
     }
+    let ms = |ticks: i128| {
+        ticks
+            .div_euclid(i128::from(TICKS_PER_MS))
+            .clamp(0, i128::from(u32::MAX)) as u32
+    };
     let elapsed = i128::from(position.clamp(start, end)) - i128::from(start);
     let duration = i128::from(end) - i128::from(start);
-    Some((elapsed * i128::from(wisp_plugin_api::PROGRESS_STEPS) / duration) as u16)
+    Some((ms(elapsed), ms(duration)))
 }
 
 /// The largest thumbnail read, in bytes. Album art is far smaller.
@@ -466,12 +485,32 @@ mod tests {
     }
 
     #[test]
-    fn timeline_requires_a_duration_and_clamps_the_position() {
-        assert_eq!(progress_fraction(10, 50, 20), Some(250));
-        assert_eq!(progress_fraction(10, 50, 5), Some(0));
-        assert_eq!(progress_fraction(10, 50, 55), Some(1000));
-        assert_eq!(progress_fraction(0, 0, 0), None);
-        assert_eq!(progress_fraction(50, 10, 20), None);
-        assert_eq!(progress_fraction(i64::MIN, i64::MAX, 0), Some(500));
+    fn timeline_reports_milliseconds_and_clamps_the_position() {
+        let sec = 10_000_000;
+        assert_eq!(
+            playback_timeline(0, 50 * sec, 20 * sec),
+            Some((20_000, 50_000))
+        );
+        assert_eq!(
+            playback_timeline(10 * sec, 50 * sec, 20 * sec),
+            Some((10_000, 40_000))
+        );
+        assert_eq!(
+            playback_timeline(10 * sec, 50 * sec, 5 * sec),
+            Some((0, 40_000))
+        );
+        assert_eq!(
+            playback_timeline(10 * sec, 50 * sec, 55 * sec),
+            Some((40_000, 40_000))
+        );
+        assert_eq!(playback_timeline(0, 0, 0), None);
+        assert_eq!(playback_timeline(50, 10, 20), None);
+        assert_eq!(playback_timeline(0, 9_999, 5_000), Some((0, 0)));
+        assert_eq!(
+            playback_timeline(i64::MIN, i64::MAX, 0),
+            Some((u32::MAX, u32::MAX))
+        );
+        assert_eq!(playback_timeline(0, sec, -1), Some((0, 1_000)));
+        assert_eq!(playback_timeline(0, sec, i64::MAX), Some((1_000, 1_000)));
     }
 }

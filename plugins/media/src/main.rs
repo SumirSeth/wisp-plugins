@@ -201,18 +201,16 @@ fn view(state: media_source::State) -> Result<DockView, api::Error> {
     let hover_title =
         Text::new(&text(&state.title, api::MAX_LABEL)).or_else(|_| Text::new("Now playing"))?;
     let mut hover = HoverCard::new(hover_title);
-    for (label, value) in [("Artist", &state.artist), ("Album", &state.album)] {
-        if let Ok(value) = Text::new(&text(value, api::MAX_LABEL)) {
-            hover.push(HoverRow::Text {
-                label: Text::new(label)?,
-                value,
-            })?;
+    for value in [&state.artist, &state.album] {
+        if let Ok(line) = Text::new(&text(value, api::MAX_LABEL)) {
+            hover.push(HoverRow::Line { text: line })?;
         }
     }
-    if let Some(fraction) = state.progress {
-        hover.push(HoverRow::Progress {
-            label: Text::new("Playback")?,
-            fraction,
+    if state.duration_ms > 0 {
+        hover.push(HoverRow::Timeline {
+            position_ms: state.position_ms.min(state.duration_ms),
+            duration_ms: state.duration_ms,
+            playing: state.playing,
         })?;
     }
     view.hover = Some(hover);
@@ -251,12 +249,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hover_shows_track_metadata_and_optional_progress() {
+    fn hover_shows_track_metadata_and_optional_timeline() {
         let mut fake = media_source::State {
             title: "Track".into(),
             artist: "Artist name".into(),
             album: "Album name".into(),
-            progress: Some(250),
+            position_ms: 83_400,
+            duration_ms: 225_000,
             app_id: "fixture.exe".into(),
             playing: true,
             can_toggle: true,
@@ -268,19 +267,38 @@ mod tests {
         let card = first.hover.unwrap();
         assert_eq!(card.title.as_str(), "Track");
         let mut rows = card.rows();
-        for (expected_label, expected_value) in [("Artist", "Artist name"), ("Album", "Album name")]
-        {
-            assert!(matches!(rows.next(), Some(HoverRow::Text { label, value })
-                if label.as_str() == expected_label && value.as_str() == expected_value));
+        for expected in ["Artist name", "Album name"] {
+            assert!(matches!(rows.next(), Some(HoverRow::Line { text })
+                if text.as_str() == expected));
         }
         assert!(matches!(
             rows.next(),
-            Some(HoverRow::Progress { fraction: 250, .. })
+            Some(HoverRow::Timeline {
+                position_ms: 83_400,
+                duration_ms: 225_000,
+                playing: true,
+            })
         ));
         assert!(rows.next().is_none());
 
         fake.album.clear();
-        fake.progress = None;
-        assert_eq!(view(fake).unwrap().hover.unwrap().rows().len(), 1);
+        fake.position_ms = 300_000;
+        fake.playing = false;
+        let paused = view(fake.clone()).unwrap().hover.unwrap();
+        let rows: Vec<_> = paused.rows().collect();
+        assert_eq!(rows.len(), 2);
+        assert!(matches!(rows[0], HoverRow::Line { text } if text.as_str() == "Artist name"));
+        assert!(matches!(
+            rows[1],
+            HoverRow::Timeline {
+                position_ms: 225_000,
+                duration_ms: 225_000,
+                playing: false,
+            }
+        ));
+
+        fake.artist.clear();
+        fake.duration_ms = 0;
+        assert_eq!(view(fake).unwrap().hover.unwrap().rows().len(), 0);
     }
 }

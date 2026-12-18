@@ -1,9 +1,9 @@
 [package]
 name = "wisp-media"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 publish = false
 
 [dependencies]
-wisp-plugin-api = { git = "https://github.com/SumirSeth/wisp.git", rev = "4d035caa4450008514a2f311d96dad5e4b173daf" }
+wisp-plugin-api = { git = "https://github.com/SumirSeth/wisp.git", rev = "513a5942b8ccd125fa1bbe9f85f598b6450636f4" }
 windows = { version = "0.62", features = ["Foundation", "Graphics_Imaging", "Media_Control", "Storage_Streams", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Threading", "Win32_System_WinRT"] }
