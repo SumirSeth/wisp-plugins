@@ -5,8 +5,9 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use wisp_plugin_api::{
-    self as api, Action, Button, Buttons, DockView, HoverCard, HoverRow, Icon, LauncherItem,
-    LauncherItems, Menu, MenuItem, Message, Route, Section, Text, Tile, TileIndex, TileState,
+    self as api, Action, Button, Buttons, ClockFace, ClockInput, DockView, HoverCard, HoverRow,
+    Icon, LauncherItem, LauncherItems, Menu, MenuItem, Message, Route, Section, Text, Tile,
+    TileIndex, TileState,
     lifecycle::{Plugin, PluginEvent},
 };
 
@@ -86,19 +87,21 @@ fn serve(
     requests: &mpsc::Receiver<Message>,
     tick: impl Fn() -> u64,
 ) -> Result<(), Failure> {
-    let mut timer: Option<Countdown> = None;
-    let mut shown = None;
-    let mut attention = false;
+    let mut state = TimerState::default();
+    let mut shown_tile = None;
+    let mut shown_clock = None;
+    let mut shown_section = None;
+    let mut section_attention = false;
     let mut request = None;
     loop {
         let now = Instant::now();
-        if timer
+        if state
+            .timer
             .as_ref()
             .is_some_and(|timer| timer.left(now).is_zero())
         {
-            timer = None;
-            attention = true;
-            write_message(&connection.attention(true)?, &mut pipe)?;
+            state.timer = None;
+            state.attention = true;
             write_message(
                 &connection.notify(Text::new("Focus Timer")?, Text::new("Time is up.")?, None)?,
                 &mut pipe,
@@ -109,101 +112,32 @@ fn serve(
             let received = tick();
             let event =
                 connection.received(received, received.saturating_add(2_000), ID, message)?;
-            // Action IDs stay stable as the displayed seconds and revisions change.
-            let (reply, used_timer) = match event {
-                PluginEvent::Scroll {
-                    section: Section::FIRST,
-                    id,
-                    action: ADJUST,
-                    notches,
-                    ..
-                } => {
-                    let left = timer
-                        .as_ref()
-                        .map_or(0, |timer| seconds_left(timer.left(now)));
-                    let seconds = adjust(left, notches.get());
-                    if seconds != left {
-                        let paused = timer.as_ref().is_some_and(Countdown::paused);
-                        timer = (seconds != 0).then(|| Countdown::new(now, seconds, paused));
-                    }
-                    (connection.reply(tick(), id, true)?, true)
-                }
-                PluginEvent::Activate {
-                    section: Section::FIRST,
-                    id,
-                    action: TOGGLE,
-                    ..
-                } => {
-                    if !attention {
-                        toggle(&mut timer, now);
-                    }
-                    (connection.reply(tick(), id, true)?, true)
-                }
-                PluginEvent::Activate {
-                    section: Section::FIRST,
-                    id,
-                    action: RESET,
-                    ..
-                } => {
-                    timer = None;
-                    (connection.reply(tick(), id, true)?, true)
-                }
-                PluginEvent::TileActivate {
-                    tile: TileIndex::FIRST,
-                    id,
-                    action: TOGGLE,
-                    ..
-                } => {
-                    toggle(&mut timer, now);
-                    (connection.reply(tick(), id, true)?, true)
-                }
-                PluginEvent::Shortcut { id, shortcut } => {
-                    if shortcut == START_PAUSE {
-                        toggle(&mut timer, now);
-                    }
-                    (
-                        connection.shortcut_reply(tick(), id)?,
-                        shortcut == START_PAUSE,
-                    )
-                }
-                PluginEvent::OpenResult { id, action } => {
-                    let accepted = (1..=MAX_MINUTES).contains(&action);
-                    if accepted {
-                        timer = Some(Countdown::new(
-                            now,
-                            u64::from(action) * SECONDS_PER_MINUTE,
-                            false,
-                        ));
-                    }
-                    (connection.reply(tick(), id, accepted)?, accepted)
-                }
-                PluginEvent::Query { id, text } => (
-                    Message::V01(Route::Results {
-                        id,
-                        done: true,
-                        items: launcher_items(text.as_str())?,
-                    }),
-                    false,
-                ),
-                PluginEvent::Activate { id, .. }
-                | PluginEvent::Scroll { id, .. }
-                | PluginEvent::TileActivate { id, .. } => {
-                    (connection.reply(tick(), id, false)?, false)
-                }
-                PluginEvent::Settings(_) | PluginEvent::Environment(_) => continue,
-                PluginEvent::Initialize(_) => return Err("Unexpected Wisp plugin handshake".into()),
-            };
-            write_message(&reply, &mut pipe)?;
-            if used_timer && attention {
-                attention = false;
-                write_message(&connection.attention(false)?, &mut pipe)?;
+            state.handle(event, now, &tick, connection, &mut pipe)?;
+        }
+
+        let display = state.timer.as_ref().map(|timer| timer.display(now));
+        if shown_clock != Some((display, state.attention)) {
+            shown_clock = Some((display, state.attention));
+            write_message(
+                &connection.clock_view(clock_face(display, state.attention)?)?,
+                &mut pipe,
+            )?;
+        }
+
+        let section = state.dock_icon.then_some(display);
+        if shown_section != section {
+            shown_section = section;
+            write_message(&connection.view(section.map(view).transpose()?)?, &mut pipe)?;
+        }
+        if section_attention != (state.dock_icon && state.attention) {
+            section_attention = state.dock_icon && state.attention;
+            if state.dock_icon {
+                write_message(&connection.attention(section_attention)?, &mut pipe)?;
             }
         }
 
-        let display = timer.as_ref().map(|timer| timer.display(now));
-        if shown != Some(display) {
-            shown = Some(display);
-            write_message(&connection.view(Some(view(display)?))?, &mut pipe)?;
+        if shown_tile != Some(display) {
+            shown_tile = Some(display);
             write_message(
                 &connection.tile_view(
                     TileIndex::FIRST,
@@ -213,7 +147,8 @@ fn serve(
             )?;
         }
 
-        request = match timer
+        request = match state
+            .timer
             .as_ref()
             .and_then(|timer| timer.until_next_second(now))
         {
@@ -230,6 +165,132 @@ fn serve(
     }
 }
 
+#[derive(Default)]
+struct TimerState {
+    timer: Option<Countdown>,
+    dock_icon: bool,
+    attention: bool,
+}
+
+impl TimerState {
+    fn handle(
+        &mut self,
+        event: PluginEvent,
+        now: Instant,
+        tick: impl Fn() -> u64,
+        connection: &mut Plugin,
+        mut pipe: impl io::Write,
+    ) -> Result<(), Failure> {
+        // The controls keep their meaning as the displayed seconds change.
+        let (id, accepted) = match event {
+            PluginEvent::ClockActivate { id, input } => {
+                match input {
+                    ClockInput::Scroll(notches) => {
+                        adjust_clock(&mut self.timer, now, notches.get())
+                    }
+                    ClockInput::Click if !self.attention => toggle(&mut self.timer, now),
+                    ClockInput::Click => {}
+                }
+                (id, true)
+            }
+            PluginEvent::Scroll {
+                section: Section::FIRST,
+                id,
+                action: ADJUST,
+                notches,
+                ..
+            } => {
+                let left = self
+                    .timer
+                    .as_ref()
+                    .map_or(0, |timer| seconds_left(timer.left(now)));
+                let seconds = adjust(left, notches.get());
+                if seconds != left {
+                    let paused = self.timer.as_ref().is_some_and(Countdown::paused);
+                    self.timer = (seconds != 0).then(|| Countdown::new(now, seconds, paused));
+                }
+                (id, true)
+            }
+            PluginEvent::Activate {
+                section: Section::FIRST,
+                id,
+                action: TOGGLE,
+                ..
+            } => {
+                if !self.attention {
+                    toggle(&mut self.timer, now);
+                }
+                (id, true)
+            }
+            PluginEvent::Activate {
+                section: Section::FIRST,
+                id,
+                action: RESET,
+                ..
+            } => {
+                self.timer = None;
+                (id, true)
+            }
+            PluginEvent::TileActivate {
+                tile: TileIndex::FIRST,
+                id,
+                action: TOGGLE,
+                ..
+            } => {
+                toggle(&mut self.timer, now);
+                (id, true)
+            }
+            PluginEvent::Shortcut { id, shortcut } => {
+                if shortcut == START_PAUSE {
+                    toggle(&mut self.timer, now);
+                    self.attention = false;
+                }
+                write_message(&connection.shortcut_reply(tick(), id)?, &mut pipe)?;
+                return Ok(());
+            }
+            PluginEvent::OpenResult { id, action } => {
+                let accepted = (1..=MAX_MINUTES).contains(&action);
+                if accepted {
+                    self.timer = Some(Countdown::new(
+                        now,
+                        u64::from(action) * SECONDS_PER_MINUTE,
+                        false,
+                    ));
+                }
+                (id, accepted)
+            }
+            PluginEvent::Query { id, text } => {
+                let items = launcher_items(text.as_str())?;
+                write_message(
+                    &Message::V01(Route::Results {
+                        id,
+                        done: true,
+                        items,
+                    }),
+                    &mut pipe,
+                )?;
+                return Ok(());
+            }
+            PluginEvent::Activate { id, .. }
+            | PluginEvent::Scroll { id, .. }
+            | PluginEvent::TileActivate { id, .. } => (id, false),
+            PluginEvent::Settings(settings) => {
+                self.dock_icon = settings.iter().any(|(key, value)| {
+                    key == "dock-icon" && *value == api::SettingValue::Toggle(true)
+                });
+                return Ok(());
+            }
+            PluginEvent::Environment(_) => return Ok(()),
+            PluginEvent::Initialize(_) => return Err("Unexpected Wisp plugin handshake".into()),
+        };
+        write_message(&connection.reply(tick(), id, accepted)?, &mut pipe)?;
+        if accepted {
+            self.attention = false;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Display {
     seconds: u64,
@@ -240,7 +301,7 @@ struct Display {
 struct Countdown {
     end: Option<Instant>,
     remaining: Duration,
-    total: u64,
+    total: Duration,
 }
 
 impl Countdown {
@@ -249,7 +310,7 @@ impl Countdown {
         Self {
             end: (!paused).then(|| now + remaining),
             remaining,
-            total: seconds,
+            total: remaining,
         }
     }
 
@@ -263,10 +324,11 @@ impl Countdown {
     }
 
     fn display(&self, now: Instant) -> Display {
-        let seconds = seconds_left(self.left(now));
+        let left = self.left(now);
         Display {
-            seconds,
-            fraction: (seconds * u64::from(api::PROGRESS_STEPS) / self.total) as u16,
+            seconds: seconds_left(left),
+            fraction: (left.as_millis() * u128::from(api::PROGRESS_STEPS) / self.total.as_millis())
+                as u16,
             paused: self.paused(),
         }
     }
@@ -276,6 +338,40 @@ impl Countdown {
             let left = self.left(now);
             left.saturating_sub(Duration::from_secs(seconds_left(left).saturating_sub(1)))
         })
+    }
+}
+
+/// Move the end of the clock's countdown while keeping the time already done.
+fn adjust_clock(timer: &mut Option<Countdown>, now: Instant, notches: i16) {
+    let left = timer
+        .as_ref()
+        .map_or(Duration::ZERO, |timer| timer.left(now));
+    let seconds = adjust(seconds_left(left), notches);
+    let elapsed = timer
+        .as_ref()
+        .map_or(Duration::ZERO, |timer| timer.total - left);
+    *timer = (seconds > 0).then(|| {
+        let mut next = Countdown::new(now, seconds, false);
+        next.total += elapsed;
+        next
+    });
+}
+
+fn clock_face(display: Option<Display>, attention: bool) -> Result<Option<ClockFace>, api::Error> {
+    if let Some(display) = display {
+        Ok(Some(ClockFace {
+            text: Some(Text::new(&countdown(display.seconds))?),
+            progress: Some(display.fraction),
+            ..ClockFace::default()
+        }))
+    } else if attention {
+        Ok(Some(ClockFace {
+            caption: Some(Text::new("Time's up")?),
+            attention: true,
+            ..ClockFace::default()
+        }))
+    } else {
+        Ok(None)
     }
 }
 
@@ -437,6 +533,11 @@ mod tests {
         let shortcut = api::Number::new(3).unwrap();
         let (send, requests) = mpsc::channel();
         let queue = |route| send.send(Message::V01(route)).unwrap();
+        let mut settings = api::Settings::default();
+        settings
+            .push("dock-icon", api::SettingValue::Toggle(true))
+            .unwrap();
+        queue(Route::Settings(settings));
         queue(Route::Query {
             id: query,
             text: Text::new("5").unwrap(),
@@ -491,6 +592,94 @@ mod tests {
             statuses,
             ["Focus Timer", "5:00 left", "5:00 paused", "5:00 left"]
         );
+    }
+
+    #[test]
+    fn clock_adjustment_preserves_elapsed_time_and_starts_a_paused_timer() {
+        let start = Instant::now();
+        let mut timer = Some(Countdown::new(start, 600, false));
+        let now = start + Duration::from_millis(120_500);
+        toggle(&mut timer, now);
+        adjust_clock(&mut timer, now, 1);
+        let next = timer.as_ref().unwrap();
+        assert!(!next.paused());
+        assert_eq!(next.left(now), Duration::from_secs(780));
+        assert_eq!(next.total - next.left(now), Duration::from_millis(120_500));
+        assert_eq!(next.display(now).fraction, 866);
+        adjust_clock(&mut timer, now, -3);
+        assert!(timer.is_none());
+
+        let done = clock_face(None, true).unwrap().unwrap();
+        assert!(done.attention);
+        assert!(done.text.is_none() && done.progress.is_none());
+        assert_eq!(done.caption.unwrap().as_str(), "Time's up");
+    }
+
+    #[test]
+    fn the_clock_publishes_with_the_dock_icon_off_by_default() {
+        use std::num::NonZeroI16;
+
+        let mut plugin = Plugin::connected(5_000);
+        let init = Message::V01(Route::Initialize {
+            id: api::Number::MIN,
+            plugin: api::PluginId::parse(ID).unwrap(),
+        });
+        let PluginEvent::Initialize(id) = plugin.received(0, 5_000, ID, init).unwrap() else {
+            panic!("expected initialize");
+        };
+        plugin.reply(0, id, true).unwrap();
+
+        let (send, requests) = mpsc::channel();
+        send.send(Message::V01(Route::ClockActivate {
+            id: api::Number::new(2).unwrap(),
+            input: ClockInput::Scroll(NonZeroI16::new(1).unwrap()),
+        }))
+        .unwrap();
+        send.send(Message::V01(Route::ClockActivate {
+            id: api::Number::new(3).unwrap(),
+            input: ClockInput::Click,
+        }))
+        .unwrap();
+        for enabled in [true, false] {
+            let mut settings = api::Settings::default();
+            settings
+                .push("dock-icon", api::SettingValue::Toggle(enabled))
+                .unwrap();
+            send.send(Message::V01(Route::Settings(settings))).unwrap();
+        }
+        send.send(Message::V01(Route::ClockActivate {
+            id: api::Number::new(4).unwrap(),
+            input: ClockInput::Scroll(NonZeroI16::new(-1).unwrap()),
+        }))
+        .unwrap();
+        drop(send);
+
+        let mut frames = Vec::new();
+        serve(&mut frames, &mut plugin, &requests, || 0).unwrap();
+        let mut input = frames.as_slice();
+        let mut faces = Vec::new();
+        let mut sections = Vec::new();
+        let mut replies = Vec::new();
+        while !input.is_empty() {
+            let Message::V01(route) = read_message(&mut input).unwrap();
+            match route {
+                Route::ClockView { face, .. } => faces.push(
+                    face.and_then(|face| face.text)
+                        .map(|text| text.as_str().to_owned()),
+                ),
+                Route::DockView { view, .. } => {
+                    sections.push(view.map(|view| view.tooltip.as_str().to_owned()))
+                }
+                Route::ClockActivated { id, accepted: true } => replies.push(id.get()),
+                _ => {}
+            }
+        }
+        assert_eq!(
+            faces,
+            [None, Some("5:00".into()), Some("5:00".into()), None]
+        );
+        assert_eq!(sections, [Some("5:00 paused".into()), None]);
+        assert_eq!(replies, [2, 3, 4]);
     }
 
     #[test]

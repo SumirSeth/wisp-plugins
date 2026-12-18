@@ -2,6 +2,7 @@
 
 Wisp can load optional plugins from its data folder. A plugin describes what to show and Wisp draws it. Official plugins ship as separate packages:
 
+- `focus-timer@wisp` puts a countdown on the built-in clock and in Now.
 - `media@wisp` shows media controls as a dock section. It runs its own small process.
 - `tray-list@wisp` shows hidden tray icons as a labelled list instead of a grid.
 - `labelled-icons@wisp` shows one labelled dock button for each window instead of one for each app.
@@ -90,6 +91,20 @@ Presenters apply settings on config reload. Labelled Icons declares `max-width`,
 
 For a process plugin with declarations, Wisp sends the full settings snapshot after `initialized` and again when an effective value changes. The snapshot includes defaults. The companion can use it before sending its first view and can publish a new view in response. Settings messages have no reply. Companions with no declarations receive the original API 0.1 messages.
 
+## Clock
+
+An executable plugin can declare an empty `[clock]` table in its manifest.
+Wisp gives the clock to the enabled package with the lowest plugin ID among
+valid declarations. Only that plugin's face is shown and only it receives
+clock input. If the face is cleared or the companion disconnects, Wisp restores
+the time and date. The calendar card is still available on hover.
+
+Publish a `ClockView` with a rising revision after initialization. An initial
+view with no face leaves the stock clock visible and enables input.
+`ClockActivate` delivers a click or signed wheel notches to the companion.
+The meaning of the input is independent of the current face. Reply with
+`ClockActivated` under the same two-second deadline as a dock action.
+
 ## Lifecycle and limits
 
 Wisp looks for enabled packages by ID on a worker. With no plugins enabled, the dock host does no plugin directory I/O and creates no plugin process, pipe, thread or timer. When the dock is disabled, its plugin host stops.
@@ -112,6 +127,15 @@ The pipe carries one frame at a time. A frame starts with a four-byte unsigned l
 | 4, activate | Wisp to companion | Request ID (u64), view revision (u64), action (u16) |
 | 5, activated | Companion to Wisp | Request ID (u64), accepted (byte) |
 | 6, settings | Wisp to companion | Entry count (byte, max 12), then key and value for each entry |
+| 20, clock view | Companion to Wisp | Revision (u64), face presence (byte), face if present |
+| 21, clock activate | Wisp to companion | Request ID (u64), input tag (byte). Tag 0 is click, tag 1 is scroll followed by nonzero i16 notches. |
+| 22, clock activated | Companion to Wisp | Request ID (u64), accepted (byte) |
+
+A clock face carries optional time text (up to 8 UTF-8 bytes), optional caption
+(up to 16 bytes), optional progress (u16, 0 to 1000), then an attention boolean.
+Each optional field begins with a presence byte. Omitted text falls back to the
+system time or date. The bottom dock shows the progress line in place of the
+date or caption. A side dock keeps just the first line.
 
 A text field is a u16 byte length followed by UTF-8. Length zero and Unicode control characters are invalid. A boolean or presence byte must be 0 or 1. Request IDs and revisions are nonzero. A companion replies to `initialize` before publishing its first view, even if that view is empty. Revisions increase within a connection. Each reply echoes its request ID. If an action fails or is stale, the companion can reply with `accepted = 0`.
 

@@ -1,9 +1,9 @@
 [package]
 name = "wisp-focus"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 publish = false
 
 [dependencies]
-wisp-plugin-api = { git = "https://github.com/SumirSeth/wisp.git", rev = "4bc919d63c3e9d72bcda2994c366e0672c377095" }
+wisp-plugin-api = { git = "https://github.com/SumirSeth/wisp.git", rev = "37dfe7301e20cad190e7f9ce26e7c628d5b0d267" }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Threading"] }

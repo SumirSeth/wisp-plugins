@@ -1,5 +1,5 @@
-# Package version: 0.2.0
 id = "focus-timer@wisp"
+version = "0.3.0"
 name = "Focus Timer"
 description = "Set a countdown from the dock."
 extension = "dock-section"
@@ -17,6 +17,14 @@ name = "Start or pause"
 [[tile]]
 id = "timer"
 name = "Focus Timer"
+
+[[setting]]
+key = "dock-icon"
+label = "Dock icon"
+type = "toggle"
+default = false
+
+[clock]
 
 [launcher]
 name = "Focus Timer"

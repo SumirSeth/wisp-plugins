@@ -1,11 +1,14 @@
 # Focus Timer
 
-Scroll over the dock timer to add or remove five minutes, up to three hours.
-Click the timer or its Now tile to start or pause. Right-click the dock timer
-and choose **Reset** to clear it. Hover to see the time left.
+Scroll over the clock to start a countdown or adjust it in five-minute steps,
+up to three hours. Scroll down to zero to clear it. Click the clock or the
+Focus Timer tile in Now to start or pause.
 
-When time is up, Wisp highlights the dock timer and shows a notification.
-Click or scroll over the timer to dismiss the highlight.
+When time is up, Wisp highlights the clock and shows a notification. Click
+or scroll over the clock to dismiss the highlight.
+
+Turn on **Dock icon** in the plugin's settings for a separate timer button.
+Hover over it for details or right-click and choose **Reset** to clear the timer.
 
 Type `focus 12` in the launcher to start a 12-minute timer. Set **Start or pause** in plugin
 settings to use a keyboard shortcut.

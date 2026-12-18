@@ -2,7 +2,7 @@ name: check
 
 on:
   push:
-    branches: [main, plugins-v1-protocol]
+    branches: [main, plugins-v1-protocol, plugins-clock]
   pull_request:
 
 permissions:
