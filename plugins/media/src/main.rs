@@ -187,6 +187,7 @@ fn view(state: media_source::State) -> Result<DockView, api::Error> {
         buttons.push(Button {
             icon,
             action: allowed.then_some(Action::Plugin(action)),
+            scroll: None,
         })?;
     }
     let mut menu = Menu::default();
@@ -204,7 +205,9 @@ fn view(state: media_source::State) -> Result<DockView, api::Error> {
             Some(Picture::Art(rgb)) => Art::new(media_source::ART as usize, rgb).ok(),
             _ => None,
         },
+        glyph: None,
         action: Some(Action::OpenNow),
+        scroll: None,
     });
     Ok(view)
 }

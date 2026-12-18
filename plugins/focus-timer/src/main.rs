@@ -14,7 +14,7 @@ use windows::Win32::{
 };
 use windows::core::PCWSTR;
 use wisp_plugin_api::{
-    self as api, Action, Button, Buttons, DockView, Icon, Menu, MenuItem, Message, Text, Version,
+    self as api, Action, Button, Buttons, DockView, Icon, Menu, MenuItem, Message, Text,
     lifecycle::{Plugin, PluginEvent},
 };
 
@@ -55,7 +55,7 @@ fn write_message(message: &Message, mut output: impl io::Write) -> io::Result<()
 fn run(mut pipe: pipe::Pipe) -> Result<(), Failure> {
     let started = Instant::now();
     let tick = || started.elapsed().as_millis().try_into().unwrap_or(u64::MAX);
-    let mut connection = Plugin::connected_with(Version::V02, 5_000);
+    let mut connection = Plugin::connected(5_000);
     let init = read_message(&mut pipe)?;
     let PluginEvent::Initialize(id) = connection.received(tick(), 5_000, ID, init)? else {
         return Err("Unexpected Wisp plugin handshake".into());
@@ -230,7 +230,8 @@ fn view(timer: Option<&Countdown>, now: Instant) -> Result<DockView, api::Error>
     };
     buttons.push(Button {
         icon,
-        action: Some(Action::Scroll(ADJUST)),
+        action: None,
+        scroll: Some(ADJUST),
     })?;
     DockView::new(tooltip, buttons, menu)
 }

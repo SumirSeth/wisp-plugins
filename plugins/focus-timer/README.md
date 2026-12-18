@@ -15,4 +15,4 @@ From the plugins repository root on Windows, with Rust installed:
 ```
 
 The build produces a package in **dist/focus-timer@wisp**. It requires Wisp
-plugin API 0.2.
+plugin API 0.1.
