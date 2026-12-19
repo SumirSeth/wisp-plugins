@@ -16,9 +16,9 @@ use windows::Win32::{
 };
 use windows::core::PWSTR;
 use wisp_plugin_api::{
-    self as api, Action, Badge, Button, Card, DockView, HoverCard, HoverRow, Icon, IconFormat,
-    IconImage, ItemAction, LauncherItem, LauncherItems, Menu, MenuItem, Message, Route, Section,
-    SettingValue, Text, Then, Tile, TileIndex, TileState,
+    self as api, Action, ActionIcon, Badge, Button, Card, DockView, HoverCard, HoverRow, Icon,
+    IconFormat, IconImage, ItemAction, LauncherItem, LauncherItems, Menu, MenuItem, Message, Route,
+    Section, SettingValue, Text, Then, Tile, TileIndex, TileState,
     lifecycle::{Plugin, PluginEvent},
 };
 
@@ -750,12 +750,14 @@ fn launcher_items(
             label: Text::new("Edit")?,
             action: edit,
             then: Then::Fill,
+            icon: ActionIcon::Edit,
         })?;
         let delete = action_id(results, LauncherAction::Delete(note.to_owned()));
         item.more.push(ItemAction {
             label: Text::new("Delete")?,
             action: delete,
             then: Then::Stay,
+            icon: ActionIcon::Delete,
         })?;
         item.fill = Some(api::QueryText::new(note)?);
         items.push(item)?;
@@ -1385,6 +1387,8 @@ mod tests {
             .map(|more| (more.label.as_str(), more.then))
             .collect();
         assert_eq!(more, [("Edit", Then::Fill), ("Delete", Then::Stay)]);
+        assert_eq!(row.more[0].icon, ActionIcon::Edit);
+        assert_eq!(row.more[1].icon, ActionIcon::Delete);
         let at = |id: u16| &results[usize::from(id) - 1];
         assert_eq!(
             *at(row.more[0].action),
