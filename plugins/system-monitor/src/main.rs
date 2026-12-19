@@ -1,41 +1,42 @@
-//! System Monitor: CPU and memory in one dock section, plus two Now tiles.
+//! System Monitor: one sparkline chip for CPU, with CPU and memory history
+//! in its hover card.
 //!
 //! Samples the system counters every two seconds and only talks to Wisp when
-//! a displayed value changes. The steady-state tick formats numbers into
-//! fixed stack buffers, so it does not allocate.
+//! the view changes. The steady-state tick works in fixed stack buffers, so it
+//! does not allocate.
 
 mod pipe;
 
-use std::fmt::{self, Write as _};
-use std::io;
-use std::mem::size_of;
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::{
+    fmt::{self, Write as _},
+    io,
+    mem::size_of,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
 
 use windows::Win32::{
     Foundation::FILETIME,
     System::{
-        SystemInformation::{GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX},
+        SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX},
         Threading::GetSystemTimes,
     },
 };
 use wisp_plugin_api::{
-    self as api, Action, Badge, Button, Buttons, DockView, HoverCard, HoverRow, Icon, IconFormat,
-    IconImage, Menu, MenuItem, Message, Section, SettingValue, Settings, Text, Tile, TileIndex,
-    TileState,
+    self as api, Action, Button, Buttons, DockView, Graph, HoverCard, HoverRow, Icon, IconFormat,
+    IconImage, Menu, MenuItem, Message, Section, Text,
     lifecycle::{Plugin, PluginEvent},
 };
 
 const ID: &str = "system-monitor@wisp";
-const CPU_ICON: u16 = 1;
-const MEMORY_ICON: u16 = 2;
+/// The registered pulse glyph, the fallback when the graph cannot draw.
+const PULSE_ICON: u16 = 1;
 
 /// How often the counters are read once running.
 const SAMPLE: Duration = Duration::from_secs(2);
-/// CPU stays above the alert line this long before the one alert.
-const ALERT_SUSTAIN: Duration = Duration::from_secs(30);
+/// Samples kept for each sparkline: about 96 seconds.
+const HISTORY: usize = api::MAX_GRAPH_SAMPLES;
 const GIB: u64 = 1 << 30;
-const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -81,9 +82,8 @@ fn run(mut pipe: pipe::Pipe) -> Result<(), Failure> {
         return Err("Unexpected Wisp plugin handshake".into());
     };
     write_message(&connection.reply(tick(), id, true)?, &mut pipe)?;
-    write_message(&connection.register_icon(CPU_ICON, cpu_icon()?)?, &mut pipe)?;
     write_message(
-        &connection.register_icon(MEMORY_ICON, memory_icon()?)?,
+        &connection.register_icon(PULSE_ICON, pulse_icon()?)?,
         &mut pipe,
     )?;
 
@@ -116,6 +116,7 @@ fn run(mut pipe: pipe::Pipe) -> Result<(), Failure> {
     result
 }
 
+/// Wakes only for the sample timer or a message from Wisp.
 fn serve(
     mut pipe: impl io::Write,
     connection: &mut Plugin,
@@ -126,42 +127,17 @@ fn serve(
 ) -> Result<(), Failure> {
     let mut app = App::default();
     let mut shown = Shown::default();
-    let mut attention = false;
-    let mut sampled = false;
 
-    // Prime the CPU counters so the first published value covers a full
-    // interval instead of reporting an empty delta as 0%.
+    // Prime the CPU counters so the first sample covers a full interval
+    // instead of reporting an empty delta as 0%.
     let _ = sampler.sample();
     let mut next_sample = now() + SAMPLE;
 
     loop {
         let current = now();
         if current >= next_sample {
-            let notice = app.update(sampler.sample(), current);
+            app.update(sampler.sample());
             next_sample = current + SAMPLE;
-            sampled = true;
-            if let Some(cpu) = notice {
-                write_message(
-                    &connection.notify(
-                        Text::new("System Monitor")?,
-                        Text::new(alert_body(cpu, app.options.alert).as_str())?,
-                        None,
-                    )?,
-                    &mut pipe,
-                )?;
-                if let Some(message) = connection.attention(true)? {
-                    write_message(&message, &mut pipe)?;
-                }
-                attention = true;
-            } else if attention && !app.alert.active() {
-                if let Some(message) = connection.attention(false)? {
-                    write_message(&message, &mut pipe)?;
-                }
-                attention = false;
-            }
-        }
-
-        if sampled {
             publish(&app, connection, &mut pipe, &mut shown)?;
         }
 
@@ -170,13 +146,7 @@ fn serve(
             Ok(message) => {
                 let time = tick();
                 let event = connection.received(time, time.saturating_add(2_000), ID, message)?;
-                let outcome = app.handle(event, connection, &tick, &mut pipe)?;
-                if outcome.clear_attention && attention {
-                    if let Some(message) = connection.attention(false)? {
-                        write_message(&message, &mut pipe)?;
-                    }
-                    attention = false;
-                }
+                handle(event, connection, &tick, &mut pipe)?;
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
@@ -184,20 +154,38 @@ fn serve(
     }
 }
 
-fn alert_body(cpu: u8, threshold: Option<u8>) -> Buffer<160> {
-    let seconds = ALERT_SUSTAIN.as_secs();
-    let mut line = Buffer::new();
-    let _ = match threshold {
-        Some(threshold) => write!(
-            line,
-            "CPU has been above {threshold}% for {seconds} seconds (now {cpu}%)."
-        ),
-        None => write!(
-            line,
-            "CPU has been busy for {seconds} seconds (now {cpu}%)."
-        ),
-    };
-    line
+fn handle(
+    event: PluginEvent,
+    connection: &mut Plugin,
+    tick: &impl Fn() -> u64,
+    mut pipe: impl io::Write,
+) -> Result<(), Failure> {
+    match event {
+        PluginEvent::Activate { id, .. }
+        | PluginEvent::Scroll { id, .. }
+        | PluginEvent::TileActivate { id, .. }
+        | PluginEvent::NotificationActivate { id, .. }
+        | PluginEvent::ClockActivate { id, .. }
+        | PluginEvent::OpenResult { id, .. } => {
+            write_message(&connection.reply(tick(), id, false)?, &mut pipe)?;
+        }
+        PluginEvent::Shortcut { id, .. } => {
+            write_message(&connection.shortcut_reply(tick(), id)?, &mut pipe)?;
+        }
+        PluginEvent::Query { id, .. } => {
+            write_message(
+                &Message::V01(api::Route::Results {
+                    id,
+                    done: true,
+                    items: api::LauncherItems::default(),
+                }),
+                &mut pipe,
+            )?;
+        }
+        PluginEvent::Settings(_) | PluginEvent::Environment(_) => {}
+        PluginEvent::Initialize(_) => return Err("Unexpected Wisp plugin handshake".into()),
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -206,7 +194,6 @@ struct Sample {
     memory: u8,
     used: u64,
     total: u64,
-    uptime: u64,
 }
 
 trait Sampler {
@@ -238,7 +225,6 @@ impl Sampler for System {
             memory,
             used,
             total,
-            uptime: unsafe { GetTickCount64() } / 1000,
         }
     }
 }
@@ -286,263 +272,107 @@ fn percent(part: u64, whole: u64) -> u8 {
     ((u128::from(part) * 100 + u128::from(whole) / 2) / u128::from(whole)).min(100) as u8
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Show {
-    #[default]
-    Both,
-    Cpu,
-    Memory,
+/// A ring of the newest samples, oldest first when read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct History {
+    cpu: [u8; HISTORY],
+    memory: [u8; HISTORY],
+    len: usize,
+    next: usize,
 }
 
-impl Show {
-    fn cpu(self) -> bool {
-        self != Self::Memory
-    }
-
-    fn memory(self) -> bool {
-        self != Self::Cpu
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Options {
-    show: Show,
-    /// CPU percentage that starts the alert, if any.
-    alert: Option<u8>,
-}
-
-impl Default for Options {
+impl Default for History {
     fn default() -> Self {
         Self {
-            show: Show::Both,
-            alert: None,
+            cpu: [0; HISTORY],
+            memory: [0; HISTORY],
+            len: 0,
+            next: 0,
         }
     }
 }
 
-impl Options {
-    /// Applies a full snapshot. Returns true when the alert line changed, so
-    /// the pending alert can start over.
-    fn apply(&mut self, settings: &Settings) -> bool {
-        let mut alert_changed = false;
-        for (key, value) in settings.iter() {
-            match (key, value) {
-                ("show", SettingValue::Text(choice)) => {
-                    self.show = match choice.as_str() {
-                        "cpu" => Show::Cpu,
-                        "memory" => Show::Memory,
-                        _ => Show::Both,
-                    };
-                }
-                ("alert-cpu", SettingValue::Text(choice)) => {
-                    let alert = match choice.as_str() {
-                        "80" => Some(80),
-                        "90" => Some(90),
-                        "95" => Some(95),
-                        _ => None,
-                    };
-                    alert_changed |= alert != self.alert;
-                    self.alert = alert;
-                }
-                _ => {}
-            }
-        }
-        alert_changed
+impl History {
+    fn push(&mut self, cpu: u8, memory: u8) {
+        self.cpu[self.next] = cpu.min(100);
+        self.memory[self.next] = memory.min(100);
+        self.next = (self.next + 1) % HISTORY;
+        self.len = (self.len + 1).min(HISTORY);
+    }
+
+    fn cpu_graph(&self) -> Result<Graph, api::Error> {
+        graph(&self.cpu, self.len, self.next)
+    }
+
+    fn memory_graph(&self) -> Result<Graph, api::Error> {
+        graph(&self.memory, self.len, self.next)
     }
 }
 
-/// The one-alert-per-crossing state machine. It fires once after the CPU has
-/// stayed at or above the line for [`ALERT_SUSTAIN`], and re-arms only after
-/// the CPU drops below the line.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Alert {
-    above_since: Option<Instant>,
-    fired: bool,
-}
-
-impl Alert {
-    fn reset(&mut self) {
-        *self = Self::default();
+/// Copies a ring's samples oldest first into a graph.
+fn graph(samples: &[u8; HISTORY], len: usize, next: usize) -> Result<Graph, api::Error> {
+    let mut graph = Graph::default();
+    for index in 0..len {
+        let slot = (next + HISTORY - len + index) % HISTORY;
+        graph.push(samples[slot])?;
     }
-
-    /// Returns true on the tick that fires the alert.
-    fn update(&mut self, cpu: u8, threshold: Option<u8>, now: Instant) -> bool {
-        let Some(threshold) = threshold else {
-            self.reset();
-            return false;
-        };
-        if cpu < threshold {
-            self.reset();
-            return false;
-        }
-        let since = *self.above_since.get_or_insert(now);
-        if self.fired || now.saturating_duration_since(since) < ALERT_SUSTAIN {
-            return false;
-        }
-        self.fired = true;
-        true
-    }
-
-    fn active(&self) -> bool {
-        self.fired
-    }
+    Ok(graph)
 }
 
 #[derive(Default)]
 struct App {
-    options: Options,
     sample: Sample,
-    alert: Alert,
+    history: History,
 }
 
 impl App {
-    /// Stores a sample. Returns the CPU value when the alert just fired.
-    fn update(&mut self, sample: Sample, now: Instant) -> Option<u8> {
+    fn update(&mut self, sample: Sample) {
         self.sample = sample;
-        self.alert
-            .update(sample.cpu, self.options.alert, now)
-            .then_some(sample.cpu)
-    }
-
-    fn tooltip(&self) -> Result<Text<{ api::MAX_TOOLTIP }>, api::Error> {
-        let mut line = Buffer::<64>::new();
-        let _ = match self.options.show {
-            Show::Both => write!(
-                line,
-                "CPU {}% · Memory {}%",
-                self.sample.cpu, self.sample.memory
-            ),
-            Show::Cpu => write!(line, "CPU {}%", self.sample.cpu),
-            Show::Memory => write!(line, "Memory {}%", self.sample.memory),
-        };
-        Text::new(line.as_str())
+        self.history.push(sample.cpu, sample.memory);
     }
 
     fn hover(&self) -> Result<HoverCard, api::Error> {
-        let mut card = HoverCard::new(Text::new("System Monitor")?);
-        let cpu = percent_text(self.sample.cpu);
-        card.push(HoverRow::Text {
+        let mut card = HoverCard::new(Text::new("System")?);
+        card.push(HoverRow::Graph {
             label: Text::new("CPU")?,
-            value: Text::new(cpu.as_str())?,
+            value: Text::new(percent_text(self.sample.cpu).as_str())?,
+            graph: self.history.cpu_graph()?,
         })?;
-        card.push(HoverRow::Progress {
-            label: Text::new("CPU load")?,
-            fraction: u16::from(self.sample.cpu) * 10,
-        })?;
-        let memory = memory_text(self.sample.used, self.sample.total);
-        card.push(HoverRow::Text {
+        card.push(HoverRow::Graph {
             label: Text::new("Memory")?,
-            value: Text::new(memory.as_str())?,
+            value: Text::new(percent_text(self.sample.memory).as_str())?,
+            graph: self.history.memory_graph()?,
         })?;
-        card.push(HoverRow::Progress {
-            label: Text::new("Memory in use")?,
-            fraction: u16::from(self.sample.memory) * 10,
-        })?;
-        let uptime = uptime_text(self.sample.uptime);
-        let mut line = Buffer::<48>::new();
-        let _ = write!(line, "Uptime {}", uptime);
-        card.push(HoverRow::Line {
-            text: Text::new(line.as_str())?,
+        card.push(HoverRow::Text {
+            label: Text::new("In use")?,
+            value: Text::new(memory_in_use_text(self.sample.used, self.sample.total).as_str())?,
         })?;
         Ok(card)
     }
 
-    fn dock(&self) -> Result<Option<DockView>, api::Error> {
+    fn dock(&self) -> Result<DockView, api::Error> {
         let mut buttons = Buttons::default();
-        if self.options.show.cpu() {
-            buttons.push(Button {
-                icon: Icon::Label(Text::new(percent_text(self.sample.cpu).as_str())?),
-                action: None,
-                scroll: None,
-                badge: self.alert.active().then_some(Badge::Dot),
-            })?;
-        }
-        if self.options.show.memory() {
-            buttons.push(Button {
-                icon: Icon::Label(Text::new(percent_text(self.sample.memory).as_str())?),
-                action: None,
-                scroll: None,
-                badge: None,
-            })?;
-        }
+        buttons.push(Button {
+            icon: Icon::Custom(PULSE_ICON),
+            action: Some(Action::OpenApp(0)),
+            scroll: None,
+            badge: None,
+            graph: Some(self.history.cpu_graph()?),
+        })?;
         let mut menu = Menu::default();
-        menu.push(MenuItem::new(Text::new("Open Now")?, Action::OpenNow))?;
-        let mut view = DockView::new(self.tooltip()?, buttons, menu)?;
+        menu.push(MenuItem::new(
+            Text::new("Open Task Manager")?,
+            Action::OpenApp(0),
+        ))?;
+        let mut view = DockView::new(Text::new("System")?, buttons, menu)?;
         view.hover = Some(self.hover()?);
-        Ok(Some(view))
+        Ok(view)
     }
-
-    fn cpu_tile(&self) -> Result<Tile, api::Error> {
-        let mut tile = Tile::new(Text::new("CPU")?);
-        tile.icon = Some(Icon::Custom(CPU_ICON));
-        tile.state = TileState::Value(Text::new(percent_text(self.sample.cpu).as_str())?);
-        Ok(tile)
-    }
-
-    fn memory_tile(&self) -> Result<Tile, api::Error> {
-        let mut tile = Tile::new(Text::new("Memory")?);
-        tile.icon = Some(Icon::Custom(MEMORY_ICON));
-        tile.state = TileState::Value(Text::new(percent_text(self.sample.memory).as_str())?);
-        Ok(tile)
-    }
-
-    fn handle(
-        &mut self,
-        event: PluginEvent,
-        connection: &mut Plugin,
-        tick: &impl Fn() -> u64,
-        mut pipe: impl io::Write,
-    ) -> Result<Outcome, Failure> {
-        let mut outcome = Outcome::default();
-        match event {
-            PluginEvent::Activate { id, .. } => {
-                write_message(&connection.reply(tick(), id, false)?, &mut pipe)?;
-            }
-            PluginEvent::Scroll { id, .. }
-            | PluginEvent::TileActivate { id, .. }
-            | PluginEvent::NotificationActivate { id, .. }
-            | PluginEvent::ClockActivate { id, .. } => {
-                write_message(&connection.reply(tick(), id, false)?, &mut pipe)?;
-            }
-            PluginEvent::Shortcut { id, .. } => {
-                write_message(&connection.shortcut_reply(tick(), id)?, &mut pipe)?;
-            }
-            PluginEvent::Query { id, .. } => {
-                write_message(
-                    &Message::V01(api::Route::Results {
-                        id,
-                        done: true,
-                        items: api::LauncherItems::default(),
-                    }),
-                    &mut pipe,
-                )?;
-            }
-            PluginEvent::OpenResult { id, .. } => {
-                write_message(&connection.reply(tick(), id, false)?, &mut pipe)?;
-            }
-            PluginEvent::Settings(settings) => {
-                if self.options.apply(&settings) {
-                    self.alert.reset();
-                    outcome.clear_attention = true;
-                }
-            }
-            PluginEvent::Environment(_) => {}
-            PluginEvent::Initialize(_) => return Err("Unexpected Wisp plugin handshake".into()),
-        }
-        Ok(outcome)
-    }
-}
-
-#[derive(Default)]
-struct Outcome {
-    clear_attention: bool,
 }
 
 #[derive(Default)]
 struct Shown {
-    dock: Option<Option<DockView>>,
-    cpu_tile: Option<Option<Tile>>,
-    memory_tile: Option<Option<Tile>>,
+    dock: Option<DockView>,
 }
 
 fn publish(
@@ -553,27 +383,11 @@ fn publish(
 ) -> Result<(), Failure> {
     let dock = app.dock()?;
     if shown.dock.as_ref() != Some(&dock) {
-        shown.dock = Some(dock.clone());
-        write_message(&connection.section_view(Section::FIRST, dock)?, &mut pipe)?;
-        if let Some(message) = connection.take_attention(Section::FIRST) {
-            write_message(&message, &mut pipe)?;
-        }
-    }
-    let cpu_tile = Some(app.cpu_tile()?);
-    if shown.cpu_tile.as_ref() != Some(&cpu_tile) {
-        shown.cpu_tile = Some(cpu_tile.clone());
         write_message(
-            &connection.tile_view(TileIndex::FIRST, cpu_tile)?,
+            &connection.section_view(Section::FIRST, Some(dock.clone()))?,
             &mut pipe,
         )?;
-    }
-    let memory_tile = Some(app.memory_tile()?);
-    if shown.memory_tile.as_ref() != Some(&memory_tile) {
-        shown.memory_tile = Some(memory_tile.clone());
-        write_message(
-            &connection.tile_view(TileIndex::new(1).unwrap_or(TileIndex::FIRST), memory_tile)?,
-            &mut pipe,
-        )?;
+        shown.dock = Some(dock);
     }
     Ok(())
 }
@@ -621,72 +435,45 @@ fn percent_text(value: u8) -> Buffer<4> {
     line
 }
 
-/// Bytes as gigabytes with one decimal, using integer tenths.
-fn gigabytes_text(bytes: u64) -> Buffer<20> {
-    let tenths = (u128::from(bytes) * 10 + u128::from(GIB / 2)) / u128::from(GIB);
+/// Tenths of a gigabyte, rounded.
+fn gigabyte_tenths(bytes: u64) -> u128 {
+    (u128::from(bytes) * 10 + u128::from(GIB / 2)) / u128::from(GIB)
+}
+
+/// In use with one decimal, then the total in whole gigabytes as Windows
+/// rounds installed memory.
+fn memory_in_use_text(used: u64, total: u64) -> Buffer<40> {
+    let used = gigabyte_tenths(used);
+    let total = (u128::from(total) + u128::from(GIB / 2)) / u128::from(GIB);
     let mut line = Buffer::new();
-    let _ = write!(line, "{}.{}", tenths / 10, tenths % 10);
+    let _ = write!(line, "{}.{} of {total} GB", used / 10, used % 10);
     line
 }
 
-fn memory_text(used: u64, total: u64) -> Buffer<40> {
-    let mut line = Buffer::new();
-    let _ = write!(
-        line,
-        "{} / {} GB",
-        gigabytes_text(used),
-        gigabytes_text(total)
-    );
-    line
-}
-
-fn uptime_text(seconds: u64) -> Buffer<32> {
-    let days = seconds / SECONDS_PER_DAY;
-    let hours = seconds % SECONDS_PER_DAY / 3_600;
-    let minutes = seconds % 3_600 / 60;
-    let mut line = Buffer::new();
-    let _ = if days > 0 {
-        write!(line, "{days}d {hours}h {minutes}m")
-    } else if hours > 0 {
-        write!(line, "{hours}h {minutes}m")
-    } else if minutes > 0 {
-        write!(line, "{minutes}m")
-    } else {
-        write!(line, "<1m")
-    };
-    line
-}
-
-fn cpu_icon() -> Result<IconImage, api::Error> {
+/// A simple heartbeat line: a flat trace with one pulse.
+fn pulse_icon() -> Result<IconImage, api::Error> {
     const SIDE: usize = 16;
+    const TRACE: &[(usize, usize)] = &[
+        (1, 8),
+        (2, 8),
+        (3, 8),
+        (4, 8),
+        (5, 8),
+        (6, 5),
+        (7, 11),
+        (8, 3),
+        (9, 12),
+        (10, 7),
+        (11, 8),
+        (12, 8),
+        (13, 8),
+        (14, 8),
+    ];
     let mut mask = [0u8; SIDE * SIDE];
-    for y in 0..SIDE {
-        for x in 0..SIDE {
-            let body = (4..=11).contains(&x) && (4..=11).contains(&y);
-            let border = body && (x == 4 || x == 11 || y == 4 || y == 11);
-            let die = (7..=8).contains(&x) && (7..=8).contains(&y);
-            let pin = ((x == 6 || x == 9) && ((2..=3).contains(&y) || (12..=13).contains(&y)))
-                || ((y == 6 || y == 9) && ((2..=3).contains(&x) || (12..=13).contains(&x)));
-            if border || die || pin {
-                mask[y * SIDE + x] = 255;
-            }
-        }
-    }
-    IconImage::new(SIDE, IconFormat::Mask, &mask)
-}
-
-fn memory_icon() -> Result<IconImage, api::Error> {
-    const SIDE: usize = 16;
-    let mut mask = [0u8; SIDE * SIDE];
-    for y in 0..SIDE {
-        for x in 0..SIDE {
-            let outline = (2..=13).contains(&x)
-                && (4..=10).contains(&y)
-                && (x == 2 || x == 13 || y == 4 || y == 10);
-            let chip = matches!(x, 4 | 5 | 7 | 8 | 10 | 11) && (6..=8).contains(&y);
-            let pin = y == 11 && matches!(x, 3 | 6 | 9 | 12);
-            if outline || chip || pin {
-                mask[y * SIDE + x] = 255;
+    for &(x, y) in TRACE {
+        for dy in 0..2 {
+            if y + dy < SIDE {
+                mask[(y + dy) * SIDE + x] = 255;
             }
         }
     }
@@ -701,9 +488,8 @@ mod tests {
         Sample {
             cpu,
             memory,
-            used: 8 * GIB,
+            used: 7 * GIB + 3 * GIB / 10,
             total: 16 * GIB,
-            uptime: 3_600 + 12 * 60,
         }
     }
 
@@ -718,21 +504,6 @@ mod tests {
         };
         plugin.reply(0, id, true).unwrap();
         plugin
-    }
-
-    fn view_frames(frames: &[u8]) -> usize {
-        let mut input = frames;
-        let mut count = 0;
-        while !input.is_empty() {
-            let Message::V01(route) = read_message(&mut input).unwrap();
-            if matches!(
-                route,
-                api::Route::DockView { .. } | api::Route::TileView { .. }
-            ) {
-                count += 1;
-            }
-        }
-        count
     }
 
     #[test]
@@ -751,161 +522,105 @@ mod tests {
     fn values_keep_their_decided_precision() {
         assert_eq!(percent_text(0).as_str(), "0%");
         assert_eq!(percent_text(100).as_str(), "100%");
-        assert_eq!(gigabytes_text(0).as_str(), "0.0");
-        assert_eq!(gigabytes_text(GIB).as_str(), "1.0");
-        assert_eq!(gigabytes_text(16 * GIB + GIB / 10).as_str(), "16.1");
-        assert_eq!(memory_text(4 * GIB, 16 * GIB).as_str(), "4.0 / 16.0 GB");
+        assert_eq!(
+            memory_in_use_text(7 * GIB, 16 * GIB).as_str(),
+            "7.0 of 16 GB"
+        );
+        assert_eq!(
+            memory_in_use_text(7 * GIB + 3 * GIB / 10, 16 * GIB).as_str(),
+            "7.3 of 16 GB"
+        );
+        assert_eq!(memory_in_use_text(GIB, 16 * GIB).as_str(), "1.0 of 16 GB");
         assert_eq!(percent(0, 0), 0);
         assert_eq!(percent(1, 3), 33);
         assert_eq!(percent(2, 3), 67);
     }
 
     #[test]
-    fn uptime_drops_empty_units() {
-        assert_eq!(uptime_text(0).as_str(), "<1m");
-        assert_eq!(uptime_text(59).as_str(), "<1m");
-        assert_eq!(uptime_text(60).as_str(), "1m");
-        assert_eq!(uptime_text(3_600 + 12 * 60).as_str(), "1h 12m");
-        assert_eq!(
-            uptime_text(2 * SECONDS_PER_DAY + 3 * 3_600 + 4 * 60).as_str(),
-            "2d 3h 4m"
-        );
+    fn history_keeps_the_newest_samples_oldest_first() {
+        let mut history = History::default();
+        for value in 0..60u8 {
+            history.push(value, 100 - value);
+        }
+        assert_eq!(history.len, HISTORY);
+        let cpu = history.cpu_graph().unwrap();
+        let memory = history.memory_graph().unwrap();
+        assert_eq!(cpu.samples().len(), HISTORY);
+        assert_eq!(cpu.samples()[0], 12);
+        assert_eq!(cpu.samples()[HISTORY - 1], 59);
+        assert_eq!(memory.samples()[0], 100 - 12);
+        assert_eq!(memory.samples()[HISTORY - 1], 100 - 59);
     }
 
     #[test]
-    fn settings_pick_what_shows_and_the_alert_line() {
-        let mut options = Options::default();
-        let mut settings = Settings::default();
-        settings
-            .push("show", SettingValue::text("memory").unwrap())
-            .unwrap();
-        settings
-            .push("alert-cpu", SettingValue::text("90").unwrap())
-            .unwrap();
-        assert!(options.apply(&settings));
-        assert_eq!(options.show, Show::Memory);
-        assert_eq!(options.alert, Some(90));
-        // A full snapshot with the same values changes nothing.
-        assert!(!options.apply(&settings));
-
-        let mut off = Settings::default();
-        off.push("alert-cpu", SettingValue::text("off").unwrap())
-            .unwrap();
-        assert!(options.apply(&off));
-        assert_eq!(options.alert, None);
-        // Unknown choices fall back to the defaults.
-        let mut odd = Settings::default();
-        odd.push("show", SettingValue::text("everything").unwrap())
-            .unwrap();
-        odd.push("alert-cpu", SettingValue::text("70").unwrap())
-            .unwrap();
-        assert!(!options.apply(&odd));
-        assert_eq!(options.show, Show::Both);
-        assert_eq!(options.alert, None);
+    fn history_starts_short_and_caps_samples() {
+        let mut history = History::default();
+        history.push(101, 200);
+        assert_eq!(history.len, 1);
+        let cpu = history.cpu_graph().unwrap();
+        assert_eq!(cpu.samples(), [100]);
+        assert_eq!(history.memory_graph().unwrap().samples(), [100]);
+        for _ in 0..HISTORY * 2 {
+            history.push(50, 40);
+        }
+        assert_eq!(history.len, HISTORY);
+        assert_eq!(history.cpu_graph().unwrap().samples(), [50; HISTORY]);
     }
 
     #[test]
-    fn alert_needs_thirty_seconds_and_rearms_after_dropping() {
-        let start = Instant::now();
-        let mut alert = Alert::default();
-        assert!(!alert.update(85, Some(80), start));
-        assert!(!alert.update(85, Some(80), start + Duration::from_secs(29)));
-        assert!(alert.update(85, Some(80), start + ALERT_SUSTAIN));
-        // Already fired: no second alert while it stays high.
-        assert!(!alert.update(95, Some(80), start + Duration::from_secs(40)));
-        assert!(alert.active());
-        // Dropping below the line re-arms it.
-        assert!(!alert.update(79, Some(80), start + Duration::from_secs(41)));
-        assert!(!alert.active());
-        assert!(!alert.update(85, Some(80), start + Duration::from_secs(42)));
-        assert!(!alert.update(85, Some(80), start + Duration::from_secs(71)));
-        assert!(alert.update(85, Some(80), start + Duration::from_secs(72)));
+    fn the_dock_is_one_graph_button_that_opens_task_manager() {
+        let mut app = App::default();
+        app.update(sample(23, 61));
+        let view = app.dock().unwrap();
+        assert_eq!(view.tooltip.as_str(), "System");
+        let buttons = view.buttons();
+        assert_eq!(buttons.len(), 1);
+        let button = &buttons[0];
+        assert_eq!(button.action, Some(Action::OpenApp(0)));
+        assert_eq!(button.badge, None);
+        assert_eq!(button.icon, Icon::Custom(PULSE_ICON));
+        assert_eq!(button.graph.as_ref().unwrap().samples(), [23]);
+        assert_eq!(view.menu.len(), 1);
+        assert_eq!(view.menu[0].action(), Some(Action::OpenApp(0)));
     }
 
     #[test]
-    fn turning_the_alert_off_or_changing_it_restarts_the_wait() {
-        let start = Instant::now();
-        let mut alert = Alert::default();
-        assert!(!alert.update(90, Some(80), start));
-        assert!(!alert.update(90, None, start + Duration::from_secs(20)));
-        assert!(!alert.update(90, Some(80), start + Duration::from_secs(21)));
-        // The 30 seconds start over at the new setting.
-        assert!(!alert.update(90, Some(80), start + Duration::from_secs(50)));
-        assert!(alert.update(90, Some(80), start + Duration::from_secs(51)));
+    fn the_hover_card_shows_cpu_memory_and_in_use() {
+        let mut app = App::default();
+        for value in [10, 20, 23] {
+            app.update(sample(value, 61));
+        }
+        let card = app.hover().unwrap();
+        assert_eq!(card.title.as_str(), "System");
+        let rows: Vec<_> = card.rows().collect();
+        assert_eq!(rows.len(), 3);
+        assert!(matches!(rows[0], HoverRow::Graph { label, value, graph }
+            if label.as_str() == "CPU" && value.as_str() == "23%"
+                && graph.samples() == [10, 20, 23]));
+        assert!(matches!(rows[1], HoverRow::Graph { label, value, graph }
+            if label.as_str() == "Memory" && value.as_str() == "61%"
+                && graph.samples() == [61, 61, 61]));
+        assert!(matches!(rows[2], HoverRow::Text { label, value }
+            if label.as_str() == "In use" && value.as_str() == "7.3 of 16 GB"));
     }
 
     #[test]
-    fn publish_only_writes_when_a_displayed_value_changes() {
+    fn publish_only_writes_when_the_view_changes() {
         let mut plugin = connect();
         let mut app = App::default();
-        app.update(sample(23, 61), Instant::now());
+        app.update(sample(23, 61));
         let mut shown = Shown::default();
         let mut frames = Vec::new();
 
         publish(&app, &mut plugin, &mut frames, &mut shown).unwrap();
-        // The dock section and both Now tiles.
-        assert_eq!(view_frames(&frames), 3);
+        assert!(!frames.is_empty());
 
         frames.clear();
         publish(&app, &mut plugin, &mut frames, &mut shown).unwrap();
         assert!(frames.is_empty());
 
-        // A CPU change touches the section and the CPU tile, not the memory tile.
-        app.update(sample(24, 61), Instant::now());
+        app.update(sample(24, 61));
         publish(&app, &mut plugin, &mut frames, &mut shown).unwrap();
-        assert_eq!(view_frames(&frames), 2);
-    }
-
-    #[test]
-    fn dock_labels_follow_the_show_setting() {
-        let mut app = App::default();
-        app.update(sample(7, 8), Instant::now());
-        let labels = |view: Option<DockView>| {
-            view.unwrap()
-                .buttons()
-                .iter()
-                .map(|button| match &button.icon {
-                    Icon::Label(text) => text.as_str().to_owned(),
-                    other => panic!("unexpected icon {other:?}"),
-                })
-                .collect::<Vec<_>>()
-        };
-
-        app.options.show = Show::Both;
-        assert_eq!(labels(app.dock().unwrap()), ["7%", "8%"]);
-        assert_eq!(
-            app.dock().unwrap().unwrap().tooltip.as_str(),
-            "CPU 7% · Memory 8%"
-        );
-        app.options.show = Show::Cpu;
-        assert_eq!(labels(app.dock().unwrap()), ["7%"]);
-        assert_eq!(app.dock().unwrap().unwrap().tooltip.as_str(), "CPU 7%");
-        app.options.show = Show::Memory;
-        assert_eq!(labels(app.dock().unwrap()), ["8%"]);
-        assert_eq!(app.dock().unwrap().unwrap().tooltip.as_str(), "Memory 8%");
-    }
-
-    #[test]
-    fn tiles_and_hover_show_the_same_sample() {
-        let mut app = App::default();
-        app.update(sample(23, 61), Instant::now());
-
-        let cpu = app.cpu_tile().unwrap();
-        assert_eq!(cpu.label.as_str(), "CPU");
-        assert_eq!(cpu.state, TileState::Value(Text::new("23%").unwrap()));
-        let memory = app.memory_tile().unwrap();
-        assert_eq!(memory.label.as_str(), "Memory");
-        assert_eq!(memory.state, TileState::Value(Text::new("61%").unwrap()));
-
-        let card = app.hover().unwrap();
-        let rows: Vec<_> = card.rows().collect();
-        assert!(matches!(rows[0], HoverRow::Text { label, value }
-            if label.as_str() == "CPU" && value.as_str() == "23%"));
-        assert!(matches!(rows[1], HoverRow::Progress { fraction: 230, .. }));
-        assert!(matches!(rows[2], HoverRow::Text { label, value }
-            if label.as_str() == "Memory" && value.as_str() == "8.0 / 16.0 GB"));
-        assert!(matches!(rows[3], HoverRow::Progress { fraction: 610, .. }));
-        assert!(matches!(rows[4], HoverRow::Line { text }
-            if text.as_str() == "Uptime 1h 12m"));
+        assert!(!frames.is_empty());
     }
 }

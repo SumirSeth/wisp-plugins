@@ -403,12 +403,14 @@ impl Bag {
             action: Some(Action::Plugin(ROLL)),
             scroll: Some(SCROLL),
             badge: (self.rolls > 0).then_some(Badge::Dot),
+            graph: None,
         })?;
         buttons.push(Button {
             icon: Icon::Label(Text::new("$")?),
             action: Some(Action::Plugin(FLIP)),
             scroll: None,
             badge: None,
+            graph: None,
         })?;
         let mut menu = Menu::default();
         menu.push(MenuItem::new(Text::new("Roll 2d6")?, Action::Plugin(ROLL)))?;
@@ -446,6 +448,7 @@ impl Bag {
             icon: None,
             action: Some(Action::Plugin(ROLL)),
             scroll: None,
+            graph: None,
         });
         let mut hover = HoverCard::new(Text::new("Dice Bag")?);
         hover.push(HoverRow::Text {

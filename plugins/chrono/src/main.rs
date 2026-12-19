@@ -278,6 +278,7 @@ impl App {
             icon: None,
             action: Some(Action::Plugin(CYCLE)),
             scroll: Some(CYCLE),
+            graph: None,
         };
         let mut view = DockView::card_only(
             Text::new(&clip(&format!("Chrono: {zone} {time}"), api::MAX_TOOLTIP))?,

@@ -1,20 +1,11 @@
 # System Monitor
 
-One dock section for CPU and memory load. Each number is its own button, CPU
-first, then memory. Hover for CPU load, memory in use and uptime, with progress
-rows for both. Two Now tiles show the same values.
+One dock chip shows a CPU sparkline. Hover it to see CPU and memory history and
+the memory in use. Click the chip, or choose **Open Task Manager**, to open Task
+Manager.
 
-It reads Windows' own counters every two seconds and only updates Wisp when a
+It reads Windows' own counters every two seconds. It updates Wisp only when a
 shown value changes, so it stays out of the way.
-
-## Settings
-
-- **Show**: CPU and memory, CPU, or Memory. Picks what the dock section shows.
-  Now keeps both tiles.
-- **Alert when CPU stays above**: Off, 80%, 90% or 95%. When the CPU stays at
-  or above the line for 30 seconds, Wisp shows one notification and highlights
-  the section. It stays quiet until the CPU drops below the line and rises
-  again.
 
 ## Build
 

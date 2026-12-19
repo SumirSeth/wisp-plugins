@@ -356,6 +356,7 @@ fn dock_view(ui: &Ui<'_>) -> Result<DockView, api::Error> {
         action: Some(Action::OpenLauncher),
         scroll: None,
         badge: has_notes.then(|| Badge::Count(u16::try_from(count).unwrap_or(u16::MAX))),
+        graph: None,
     })?;
     let mut view = DockView::new(Text::new("Quick Notes")?, buttons, menu)?;
     view.hover = Some(hover(ui)?);

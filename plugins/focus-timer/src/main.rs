@@ -434,6 +434,7 @@ fn view(display: Option<Display>) -> Result<DockView, api::Error> {
         action: Some(Action::Plugin(TOGGLE)),
         scroll: Some(ADJUST),
         badge: None,
+        graph: None,
     })?;
     let mut view = DockView::new(tooltip, buttons, menu)?;
     view.hover = hover;

@@ -199,6 +199,7 @@ fn view(state: media_source::State) -> Result<DockView, api::Error> {
             action: allowed.then_some(Action::Plugin(action)),
             scroll: None,
             badge: None,
+            graph: None,
         })?;
     }
     let mut menu = Menu::default();
@@ -235,6 +236,7 @@ fn view(state: media_source::State) -> Result<DockView, api::Error> {
         icon: None,
         action: Some(Action::OpenNow),
         scroll: None,
+        graph: None,
     });
     Ok(view)
 }
