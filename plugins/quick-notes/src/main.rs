@@ -718,9 +718,11 @@ fn age_deadline(now: Instant, unix: u64, store: &Store) -> Option<Instant> {
         .map(|seconds| now + Duration::from_secs(seconds))
 }
 
+/// The age goes first: the host clips long rows at the end, and the note
+/// still reads when it loses its tail.
 fn row_text(note: &str, age: Option<&str>, max: usize) -> String {
-    let suffix = age.map_or_else(String::new, |age| format!(" \u{00b7} {age}"));
-    format!("{}{suffix}", clip(note, max.saturating_sub(suffix.len())))
+    let prefix = age.map_or_else(String::new, |age| format!("{age} \u{00b7} "));
+    format!("{prefix}{}", clip(note, max.saturating_sub(prefix.len())))
 }
 
 // --- Launcher ---------------------------------------------------------------
@@ -1517,12 +1519,12 @@ mod tests {
         assert_eq!(card.scroll, Some(SCROLL_NOTES));
         let rows: Vec<_> = view.hover.as_ref().unwrap().rows().collect();
         assert!(
-            matches!(rows[0], HoverRow::Line { text } if text.as_str() == "and this \u{00b7} just now")
+            matches!(rows[0], HoverRow::Line { text } if text.as_str() == "just now \u{00b7} and this")
         );
         assert!(matches!(
             rows[1],
             HoverRow::IconText { icon: Icon::CustomAccent(MARK_ICON), text }
-                if text.as_str() == "remember this \u{00b7} just now"
+                if text.as_str() == "just now \u{00b7} remember this"
         ));
         assert!(matches!(rows[2], HoverRow::Line { text } if text.as_str() == "2 notes"));
         let menu: Vec<_> = view.menu.iter().collect();
