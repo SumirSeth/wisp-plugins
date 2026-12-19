@@ -9,7 +9,11 @@ $target = if ($env:CARGO_TARGET_DIR) {
     Join-Path $repo 'target'
 }
 $destinationRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
+# Windows PowerShell 5.1 turns a native command's stderr into an error record,
+# and cargo writes its progress there. Let it through and check the exit code.
+$ErrorActionPreference = 'Continue'
 cargo build --locked --release --manifest-path $manifest --target-dir $target -p wisp-notes
+$ErrorActionPreference = 'Stop'
 if ($LASTEXITCODE -ne 0) { throw "Cargo failed with exit code $LASTEXITCODE." }
 
 $package = Join-Path $destinationRoot 'notes@wisp'

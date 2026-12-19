@@ -16,27 +16,35 @@ use windows::Win32::{
 };
 use windows::core::PWSTR;
 use wisp_plugin_api::{
-    self as api, Action, Button, Buttons, DockView, HoverCard, HoverRow, Icon, IconFormat,
-    IconImage, LauncherItem, LauncherItems, Menu, MenuItem, Message, Route, Section, Text, Tile,
-    TileIndex, TileState,
+    self as api, Action, Card, DockView, HoverCard, HoverRow, Icon, IconFormat, IconImage,
+    LauncherItem, LauncherItems, Menu, MenuItem, Message, Route, Section, Text, Tile, TileIndex,
+    TileState,
     lifecycle::{Plugin, PluginEvent},
 };
 
 const ID: &str = "notes@wisp";
-/// The one icon this companion registers for the dock, hover rows and tile.
-const ICON: u16 = 1;
+/// The note glyph used by the dock card, launcher rows and the Now tile.
+const NOTE_ICON: u16 = 1;
+/// The small chevron that marks the note shown on the dock in the hover list.
+const MARK_ICON: u16 = 2;
 const MAX_NOTES: usize = 500;
 const MAX_NOTE: usize = 256;
 const DATA_FILE: &str = "notes.txt";
 /// How long "Confirm clear all" stays armed.
 const CONFIRM: Duration = Duration::from_secs(5);
+/// How long the card says "Copied" after a copy.
+const COPY_FEEDBACK: Duration = Duration::from_millis(1_500);
+/// Notes the hover card lists, leaving one row for the count.
+const HOVER_NOTES: usize = api::MAX_HOVER_ROWS - 1;
 /// Clipboard format 13, CF_UNICODETEXT.
 const CF_UNICODETEXT: u32 = 13;
 
-const COPY_LATEST: u16 = 1;
-const DELETE_LATEST: u16 = 2;
+const COPY_SHOWN: u16 = 1;
+const DELETE_SHOWN: u16 = 2;
 const CLEAR_ALL: u16 = 3;
 const TILE_COPY: u16 = 4;
+/// Wheel input over the dock card. Kept stable across view revisions.
+const SCROLL_NOTES: u16 = 5;
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -81,7 +89,14 @@ fn run(mut pipe: pipe::Pipe, data: Option<PathBuf>) -> Result<(), Box<dyn std::e
         return Err("Unexpected Wisp plugin handshake".into());
     };
     write_message(&connection.reply(tick(), id, true)?, &mut pipe)?;
-    write_message(&connection.register_icon(ICON, note_icon()?)?, &mut pipe)?;
+    write_message(
+        &connection.register_icon(NOTE_ICON, note_icon()?)?,
+        &mut pipe,
+    )?;
+    write_message(
+        &connection.register_icon(MARK_ICON, mark_icon()?)?,
+        &mut pipe,
+    )?;
 
     // Notes load once. The host keeps this folder across disable and update.
     let store = Store::load(data);
@@ -99,12 +114,18 @@ fn run(mut pipe: pipe::Pipe, data: Option<PathBuf>) -> Result<(), Box<dyn std::e
             }
         })?;
 
-    let result = serve(&mut pipe, &mut connection, &requests, store, tick);
+    let result = serve(&mut pipe, &mut connection, &requests, store, tick, unix_now);
     connection.close(tick());
     drop(requests);
     pipe.stop();
     let _ = input.join();
     result
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 fn serve(
@@ -113,19 +134,53 @@ fn serve(
     requests: &mpsc::Receiver<Message>,
     mut store: Store,
     tick: impl Fn() -> u64,
+    unix: impl Fn() -> u64,
 ) -> Result<(), Failure> {
     let mut confirm = Confirm::default();
+    let mut state = DockState::default();
+    let mut published = Published::default();
     let mut results: Vec<LauncherAction> = Vec::new();
     // The host only marks a plugin ready after its first view, so publish the
     // dock and tile before waiting for input.
-    publish(&store, &confirm, Instant::now(), connection, &mut pipe)?;
+    publish(
+        &mut pipe,
+        connection,
+        &mut published,
+        &Ui {
+            store: &store,
+            confirm: &confirm,
+            state: &state,
+            now: Instant::now(),
+            unix: unix(),
+        },
+    )?;
     save(&mut store);
     loop {
         let now = Instant::now();
-        if confirm.expire(now) {
-            publish(&store, &confirm, now, connection, &mut pipe)?;
+        let now_unix = unix();
+        if confirm.expire(now) | state.expire(now) {
+            publish(
+                &mut pipe,
+                connection,
+                &mut published,
+                &Ui {
+                    store: &store,
+                    confirm: &confirm,
+                    state: &state,
+                    now,
+                    unix: now_unix,
+                },
+            )?;
         }
-        let message = match confirm.deadline() {
+        let deadline = [
+            confirm.deadline(),
+            state.deadline(),
+            age_deadline(now, now_unix, &store),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
+        let message = match deadline {
             Some(until) => {
                 match requests.recv_timeout(until.saturating_duration_since(Instant::now())) {
                     Ok(message) => message,
@@ -147,31 +202,54 @@ fn serve(
                 current,
                 ..
             } => {
-                let before = confirm.deadline();
-                let mut changed = false;
+                let now = Instant::now();
+                let mut saved = false;
                 let accepted = current
                     && match action {
-                        COPY_LATEST => copy_latest(&store),
-                        DELETE_LATEST => {
-                            changed = store.delete_latest();
-                            changed
+                        COPY_SHOWN => match store.notes.get(state.shown) {
+                            Some(note) => {
+                                let copied = copy_to_clipboard(&note.text);
+                                if copied {
+                                    state.mark_copied(now);
+                                }
+                                copied
+                            }
+                            None => false,
+                        },
+                        DELETE_SHOWN => {
+                            let deleted = delete_shown(&mut store, &mut state);
+                            saved = deleted;
+                            deleted
                         }
-                        CLEAR_ALL => match confirm.click(Instant::now()) {
+                        CLEAR_ALL => match confirm.click(now) {
                             Clear::Armed => true,
                             Clear::Taken => {
-                                changed = store.clear();
-                                changed
+                                let cleared = store.clear();
+                                if cleared {
+                                    state.reset(store.notes.len());
+                                }
+                                saved = cleared;
+                                cleared
                             }
                         },
                         _ => false,
                     };
                 write_message(&connection.reply(tick(), id, accepted)?, &mut pipe)?;
-                if changed {
+                if saved {
                     save(&mut store);
                 }
-                if changed || before != confirm.deadline() {
-                    publish(&store, &confirm, Instant::now(), connection, &mut pipe)?;
-                }
+                publish(
+                    &mut pipe,
+                    connection,
+                    &mut published,
+                    &Ui {
+                        store: &store,
+                        confirm: &confirm,
+                        state: &state,
+                        now,
+                        unix: unix(),
+                    },
+                )?;
             }
             PluginEvent::TileActivate {
                 id,
@@ -179,11 +257,38 @@ fn serve(
                 current,
                 ..
             } => {
-                let accepted = current && action == TILE_COPY && copy_latest(&store);
+                let accepted = current
+                    && action == TILE_COPY
+                    && store
+                        .latest()
+                        .is_some_and(|note| copy_to_clipboard(&note.text));
                 write_message(&connection.reply(tick(), id, accepted)?, &mut pipe)?;
             }
-            PluginEvent::Scroll { id, .. } => {
-                write_message(&connection.reply(tick(), id, false)?, &mut pipe)?;
+            PluginEvent::Scroll {
+                id,
+                action,
+                notches,
+                current,
+                ..
+            } => {
+                let changed = current
+                    && action == SCROLL_NOTES
+                    && state.wheel(notches.get(), store.notes.len());
+                write_message(&connection.reply(tick(), id, changed)?, &mut pipe)?;
+                if changed {
+                    publish(
+                        &mut pipe,
+                        connection,
+                        &mut published,
+                        &Ui {
+                            store: &store,
+                            confirm: &confirm,
+                            state: &state,
+                            now: Instant::now(),
+                            unix: unix(),
+                        },
+                    )?;
+                }
             }
             PluginEvent::Shortcut { id, .. } => {
                 write_message(&connection.shortcut_reply(tick(), id)?, &mut pipe)?;
@@ -210,12 +315,18 @@ fn serve(
                     .and_then(|index| results.get(usize::from(index)));
                 let (accepted, changed) = match outcome {
                     Some(LauncherAction::Add(text)) => {
-                        let added = store.add(text);
+                        let added = store.add(text, unix());
+                        if added {
+                            state.newest();
+                        }
                         (added, added)
                     }
                     Some(LauncherAction::Copy(text)) => (copy_to_clipboard(text), false),
                     Some(LauncherAction::Delete(text)) => {
                         let deleted = store.delete(text);
+                        if deleted {
+                            state.reset(store.notes.len());
+                        }
                         (deleted, deleted)
                     }
                     None => (false, false),
@@ -223,7 +334,18 @@ fn serve(
                 write_message(&connection.reply(tick(), id, accepted)?, &mut pipe)?;
                 if changed {
                     save(&mut store);
-                    publish(&store, &confirm, Instant::now(), connection, &mut pipe)?;
+                    publish(
+                        &mut pipe,
+                        connection,
+                        &mut published,
+                        &Ui {
+                            store: &store,
+                            confirm: &confirm,
+                            state: &state,
+                            now: Instant::now(),
+                            unix: unix(),
+                        },
+                    )?;
                 }
             }
             PluginEvent::Settings(_) | PluginEvent::Environment(_) => {}
@@ -241,62 +363,154 @@ fn save(store: &mut Store) {
     }
 }
 
-fn publish(
-    store: &Store,
-    confirm: &Confirm,
+/// The last views written to the host, so a timer that changes nothing stays
+/// quiet.
+#[derive(Default)]
+struct Published {
+    view: Option<DockView>,
+    tile: Option<Tile>,
+}
+
+/// Everything the dock and hover card read at one moment.
+struct Ui<'a> {
+    store: &'a Store,
+    confirm: &'a Confirm,
+    state: &'a DockState,
     now: Instant,
-    connection: &mut Plugin,
+    unix: u64,
+}
+
+fn publish(
     pipe: &mut impl io::Write,
+    connection: &mut Plugin,
+    published: &mut Published,
+    ui: &Ui<'_>,
 ) -> Result<(), Failure> {
-    let view = dock_view(store, confirm, now)?;
-    write_message(
-        &connection.section_view(Section::FIRST, Some(view))?,
-        &mut *pipe,
-    )?;
-    write_message(
-        &connection.tile_view(TileIndex::FIRST, Some(tile(store)?))?,
-        &mut *pipe,
-    )?;
+    let view = dock_view(ui)?;
+    if published.view.as_ref() != Some(&view) {
+        write_message(
+            &connection.section_view(Section::FIRST, Some(view.clone()))?,
+            &mut *pipe,
+        )?;
+        published.view = Some(view);
+    }
+    let tile = tile(ui.store)?;
+    if published.tile.as_ref() != Some(&tile) {
+        write_message(
+            &connection.tile_view(TileIndex::FIRST, Some(tile.clone()))?,
+            &mut *pipe,
+        )?;
+        published.tile = Some(tile);
+    }
     Ok(())
 }
 
-fn dock_view(store: &Store, confirm: &Confirm, now: Instant) -> Result<DockView, api::Error> {
-    let has_notes = !store.notes.is_empty();
-    let mut buttons = Buttons::default();
-    buttons.push(Button {
-        icon: Icon::Custom(ICON),
-        action: Some(Action::Plugin(COPY_LATEST)),
-        scroll: None,
-        badge: None,
-    })?;
+fn dock_view(ui: &Ui<'_>) -> Result<DockView, api::Error> {
+    let has_notes = !ui.store.notes.is_empty();
     let mut menu = Menu::default();
-    menu.push(menu_item("Copy latest", COPY_LATEST, has_notes)?)?;
-    menu.push(menu_item("Delete latest", DELETE_LATEST, has_notes)?)?;
-    let clear = if confirm.active(now) {
+    menu.push(menu_item("Copy", COPY_SHOWN, has_notes)?)?;
+    menu.push(menu_item("Delete this note", DELETE_SHOWN, has_notes)?)?;
+    menu.push(MenuItem::Separator)?;
+    let clear = if ui.confirm.active(ui.now) {
         "Confirm clear all"
     } else {
         "Clear all"
     };
     menu.push(menu_item(clear, CLEAR_ALL, has_notes)?)?;
-    let mut view = DockView::new(Text::new("Quick Notes")?, buttons, menu)?;
-    let mut hover = HoverCard::new(Text::new("Quick Notes")?);
-    for note in store.notes.iter().take(5) {
-        hover.push(HoverRow::Line {
-            text: Text::new(&clip(note, api::MAX_LABEL))?,
-        })?;
-    }
-    if store.path.is_none() {
-        hover.push(HoverRow::Line {
-            text: Text::new("Kept in memory only")?,
-        })?;
-    } else {
-        hover.push(HoverRow::Text {
-            label: Text::new("Notes")?,
-            value: Text::new(&store.notes.len().to_string())?,
-        })?;
-    }
-    view.hover = Some(hover);
+    let tooltip = match ui.store.notes.get(ui.state.shown) {
+        Some(note) => Text::new(&clip(&note.text, api::MAX_TOOLTIP))?,
+        None => Text::new("Quick Notes")?,
+    };
+    let mut view = DockView::card_only(tooltip, card(ui)?, menu);
+    view.hover = Some(hover(ui)?);
     Ok(view)
+}
+
+fn card(ui: &Ui<'_>) -> Result<Card, api::Error> {
+    let (title, subtitle, action, scroll) = match ui.store.notes.get(ui.state.shown) {
+        Some(note) => (
+            Text::new(&clip(&note.text, api::MAX_TITLE))?,
+            Text::optional(&subtitle(ui, note)),
+            Some(Action::Plugin(COPY_SHOWN)),
+            Some(SCROLL_NOTES),
+        ),
+        None => (
+            Text::new("No notes")?,
+            Text::optional("Type note \u{2026} in the launcher"),
+            None,
+            None,
+        ),
+    };
+    Ok(Card {
+        title,
+        subtitle,
+        app: None,
+        art: None,
+        icon: Some(Icon::Custom(NOTE_ICON)),
+        action,
+        scroll,
+    })
+}
+
+fn subtitle(ui: &Ui<'_>, note: &Note) -> String {
+    if ui.state.copied(ui.now) {
+        return "Copied".to_owned();
+    }
+    let position = format!("{} of {}", ui.state.shown + 1, ui.store.notes.len());
+    match note.age(ui.unix) {
+        Some(age) => format!("{age} \u{00b7} {position}"),
+        None => position,
+    }
+}
+
+fn hover(ui: &Ui<'_>) -> Result<HoverCard, api::Error> {
+    let mut hover = HoverCard::new(Text::new("Quick Notes")?);
+    let notes = &ui.store.notes;
+    if notes.is_empty() {
+        hover.push(HoverRow::Line {
+            text: Text::new("No notes yet")?,
+        })?;
+        hover.push(HoverRow::Line {
+            text: Text::new("Type note \u{2026} in the launcher")?,
+        })?;
+        return Ok(hover);
+    }
+    // A window that ends at the shown note keeps it visible after wheeling,
+    // while a fresh card still starts at the newest note.
+    let start = if notes.len() <= HOVER_NOTES {
+        0
+    } else {
+        ui.state
+            .shown
+            .saturating_sub(HOVER_NOTES - 1)
+            .min(notes.len() - HOVER_NOTES)
+    };
+    let end = (start + HOVER_NOTES).min(notes.len());
+    for (index, note) in notes.iter().enumerate().take(end).skip(start) {
+        let text = row_text(&note.text, note.age(ui.unix).as_deref(), api::MAX_LABEL);
+        if index == ui.state.shown {
+            hover.push(HoverRow::IconText {
+                icon: Icon::CustomAccent(MARK_ICON),
+                text: Text::new(&text)?,
+            })?;
+        } else {
+            hover.push(HoverRow::Line {
+                text: Text::new(&text)?,
+            })?;
+        }
+    }
+    let mut summary = format!(
+        "{} note{}",
+        notes.len(),
+        if notes.len() == 1 { "" } else { "s" }
+    );
+    if ui.store.path.is_none() {
+        summary.push_str(" \u{00b7} memory only");
+    }
+    hover.push(HoverRow::Line {
+        text: Text::new(&summary)?,
+    })?;
+    Ok(hover)
 }
 
 fn menu_item(label: &str, action: u16, enabled: bool) -> Result<MenuItem, api::Error> {
@@ -310,18 +524,14 @@ fn menu_item(label: &str, action: u16, enabled: bool) -> Result<MenuItem, api::E
 fn tile(store: &Store) -> Result<Tile, api::Error> {
     let latest = store.latest();
     let mut tile = Tile::new(Text::new("Note")?);
-    tile.icon = Some(Icon::Custom(ICON));
+    tile.icon = Some(Icon::Custom(NOTE_ICON));
     tile.state = match latest {
-        Some(note) => TileState::Value(Text::new(&clip(note, api::MAX_TILE_TEXT))?),
+        Some(note) => TileState::Value(Text::new(&clip(&note.text, api::MAX_TILE_TEXT))?),
         None => TileState::Off,
     };
     tile.action = latest.map(|_| TILE_COPY);
     tile.enabled = latest.is_some();
     Ok(tile)
-}
-
-fn copy_latest(store: &Store) -> bool {
-    store.latest().is_some_and(copy_to_clipboard)
 }
 
 fn copy_to_clipboard(text: &str) -> bool {
@@ -363,6 +573,156 @@ unsafe fn copy_locked(wide: &[u16], bytes: usize) -> bool {
     }
 }
 
+// --- Dock selection ---------------------------------------------------------
+
+/// Which note the dock shows and whether its "Copied" note is still fresh.
+#[derive(Default)]
+struct DockState {
+    shown: usize,
+    copied_until: Option<Instant>,
+}
+
+impl DockState {
+    /// Keeps the selection inside a list that just changed.
+    fn reset(&mut self, len: usize) {
+        self.shown = self.shown.min(len.saturating_sub(1));
+        self.copied_until = None;
+    }
+
+    fn newest(&mut self) {
+        self.shown = 0;
+        self.copied_until = None;
+    }
+
+    /// Moves through the notes, newest at zero. A wheel notch down goes to an
+    /// older note, a notch up to a newer one. Reports whether the shown note
+    /// changed.
+    fn wheel(&mut self, notches: i16, len: usize) -> bool {
+        if len == 0 {
+            return false;
+        }
+        let step = i32::from(notches);
+        let next = if step < 0 {
+            self.shown.saturating_add(step.unsigned_abs() as usize)
+        } else {
+            self.shown.saturating_sub(step as usize)
+        }
+        .min(len - 1);
+        if next == self.shown {
+            return false;
+        }
+        self.shown = next;
+        self.copied_until = None;
+        true
+    }
+
+    fn copied(&self, now: Instant) -> bool {
+        self.copied_until.is_some_and(|until| now < until)
+    }
+
+    fn mark_copied(&mut self, now: Instant) {
+        self.copied_until = Some(now + COPY_FEEDBACK);
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        self.copied_until
+    }
+
+    /// Drops an expired "Copied", reporting whether the card changed.
+    fn expire(&mut self, now: Instant) -> bool {
+        if self.copied_until.is_some_and(|until| now >= until) {
+            self.copied_until = None;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+fn delete_shown(store: &mut Store, state: &mut DockState) -> bool {
+    let deleted = store.delete_at(state.shown);
+    if deleted {
+        state.reset(store.notes.len());
+    }
+    deleted
+}
+
+// --- Ages -------------------------------------------------------------------
+
+/// "just now", "2 min ago", "3 h ago", "yesterday", then a date.
+fn age_text(now: u64, created: u64) -> String {
+    let age = now.saturating_sub(created);
+    match age {
+        0..=59 => "just now".to_owned(),
+        60..=3_599 => format!("{} min ago", age / 60),
+        3_600..=86_399 => format!("{} h ago", age / 3_600),
+        86_400..=172_799 => "yesterday".to_owned(),
+        _ => date_text(created, now),
+    }
+}
+
+fn date_text(created: u64, now: u64) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let (year, month, day) = civil_date(created);
+    let (this_year, _, _) = civil_date(now);
+    let month = MONTHS[(month - 1) as usize];
+    if year == this_year {
+        format!("{month} {day}")
+    } else {
+        format!("{month} {day}, {year}")
+    }
+}
+
+/// The UTC calendar date of a Unix time, as (year, month, day).
+fn civil_date(seconds: u64) -> (i64, u32, u32) {
+    let days = (seconds / 86_400) as i64;
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    (
+        if month <= 2 { year + 1 } else { year },
+        month as u32,
+        day as u32,
+    )
+}
+
+/// Seconds until any displayed age text would change, so the dock wakes once
+/// at a boundary instead of polling.
+fn next_age_change(now: u64, created: u64) -> Option<u64> {
+    let age = now.saturating_sub(created);
+    let next = match age {
+        0..=59 => 60,
+        60..=3_599 => (age / 60 + 1) * 60,
+        3_600..=86_399 => (age / 3_600 + 1) * 3_600,
+        86_400..=172_799 => 172_800,
+        _ => return None,
+    };
+    Some((next - age).max(1))
+}
+
+fn age_deadline(now: Instant, unix: u64, store: &Store) -> Option<Instant> {
+    store
+        .notes
+        .iter()
+        .filter_map(|note| note.created)
+        .filter_map(|created| next_age_change(unix, created))
+        .min()
+        .map(|seconds| now + Duration::from_secs(seconds))
+}
+
+fn row_text(note: &str, age: Option<&str>, max: usize) -> String {
+    let suffix = age.map_or_else(String::new, |age| format!(" \u{00b7} {age}"));
+    format!("{}{suffix}", clip(note, max.saturating_sub(suffix.len())))
+}
+
 // --- Launcher ---------------------------------------------------------------
 
 #[derive(Debug, PartialEq, Eq)]
@@ -394,11 +754,15 @@ fn launcher_items(
         items.push(item)?;
         results.push(LauncherAction::Add(text.to_owned()));
     }
-    for note in store.notes.iter().filter(|note| matches(note, needle)) {
+    for note in store
+        .notes
+        .iter()
+        .filter(|note| matches(&note.text, needle))
+    {
         if items.len() >= api::MAX_LAUNCHER_ITEMS {
             break;
         }
-        let note = note.as_str();
+        let note = note.text.as_str();
         let action = items.len() as u16 + 1;
         let mut item = LauncherItem::new(Text::new(&clip(note, api::MAX_LAUNCHER_TITLE))?, action);
         item.subtitle = Some(Text::new(if delete {
@@ -406,7 +770,7 @@ fn launcher_items(
         } else {
             "Copy to clipboard"
         })?);
-        item.icon = Some(Icon::Custom(ICON));
+        item.icon = Some(Icon::Custom(NOTE_ICON));
         items.push(item)?;
         results.push(if delete {
             LauncherAction::Delete(note.to_owned())
@@ -490,10 +854,23 @@ impl Confirm {
 
 // --- Storage ----------------------------------------------------------------
 
+/// One note and when it was saved. Notes from an older `notes.txt` have no time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Note {
+    text: String,
+    created: Option<u64>,
+}
+
+impl Note {
+    fn age(&self, now: u64) -> Option<String> {
+        self.created.map(|created| age_text(now, created))
+    }
+}
+
 /// The notes, newest first, and where they live. Without a data folder the
 /// notes stay in memory for this run.
 struct Store {
-    notes: Vec<String>,
+    notes: Vec<Note>,
     path: Option<PathBuf>,
     dirty: bool,
 }
@@ -548,35 +925,41 @@ impl Store {
         store
     }
 
-    fn latest(&self) -> Option<&str> {
-        self.notes.first().map(String::as_str)
+    fn latest(&self) -> Option<&Note> {
+        self.notes.first()
     }
 
-    fn add(&mut self, text: &str) -> bool {
-        let note = clean_note(text);
-        if note.is_empty() {
+    fn add(&mut self, text: &str, now: u64) -> bool {
+        let text = clean_note(text);
+        if text.is_empty() {
             return false;
         }
         // Saving the same thought again moves it to the front instead of
         // filling the list with duplicates.
-        self.notes.retain(|existing| existing != &note);
-        self.notes.insert(0, note);
+        self.notes.retain(|existing| existing.text != text);
+        self.notes.insert(
+            0,
+            Note {
+                text,
+                created: Some(now),
+            },
+        );
         self.notes.truncate(MAX_NOTES);
         self.dirty = true;
         true
     }
 
-    fn delete_latest(&mut self) -> bool {
-        if self.notes.is_empty() {
+    fn delete_at(&mut self, index: usize) -> bool {
+        if index >= self.notes.len() {
             return false;
         }
-        self.notes.remove(0);
+        self.notes.remove(index);
         self.dirty = true;
         true
     }
 
     fn delete(&mut self, text: &str) -> bool {
-        let Some(index) = self.notes.iter().position(|note| note == text) else {
+        let Some(index) = self.notes.iter().position(|note| note.text == text) else {
             return false;
         };
         self.notes.remove(index);
@@ -635,9 +1018,15 @@ fn clean_note(text: &str) -> String {
     clean[..end].trim_end().to_owned()
 }
 
-fn encode_line(note: &str) -> String {
-    let mut line = String::with_capacity(note.len());
-    for ch in note.chars() {
+/// `created<TAB>note`, where the tab is impossible inside a note. A line
+/// without a leading time is an older note and keeps its text.
+fn encode_line(note: &Note) -> String {
+    let mut line = String::with_capacity(note.text.len() + 12);
+    if let Some(created) = note.created {
+        line.push_str(&created.to_string());
+        line.push('\t');
+    }
+    for ch in note.text.chars() {
         match ch {
             '\\' => line.push_str("\\\\"),
             '\n' => line.push_str("\\n"),
@@ -648,7 +1037,19 @@ fn encode_line(note: &str) -> String {
     line
 }
 
-fn decode_line(line: &str) -> Option<String> {
+fn decode_line(line: &str) -> Option<Note> {
+    let (created, body) = match line.split_once('\t') {
+        Some((stamp, body)) => match stamp.parse::<u64>() {
+            Ok(created) => (Some(created), body),
+            Err(_) => (None, line),
+        },
+        None => (None, line),
+    };
+    let text = decode_text(body)?;
+    Some(Note { text, created })
+}
+
+fn decode_text(line: &str) -> Option<String> {
     let mut note = String::with_capacity(line.len());
     let mut chars = line.chars();
     while let Some(ch) = chars.next() {
@@ -704,7 +1105,7 @@ fn wide(path: &Path) -> Vec<u16> {
         .collect()
 }
 
-// --- Icon -------------------------------------------------------------------
+// --- Icons ------------------------------------------------------------------
 
 fn note_icon() -> Result<IconImage, api::Error> {
     const SIDE: usize = 16;
@@ -719,6 +1120,23 @@ fn note_icon() -> Result<IconImage, api::Error> {
             if body && !fold && !rule {
                 mask[y * SIDE + x] = 255;
             }
+        }
+    }
+    IconImage::new(SIDE, IconFormat::Mask, &mask)
+}
+
+/// A small right chevron that marks the note shown on the dock.
+fn mark_icon() -> Result<IconImage, api::Error> {
+    const SIDE: usize = 16;
+    let mut mask = [0u8; SIDE * SIDE];
+    for y in 0..SIDE {
+        let distance = (y as i32 - 8).abs();
+        if distance > 5 {
+            continue;
+        }
+        let x = 7 + (5 - distance);
+        for x in x..=(x + 1) {
+            mask[y * SIDE + x as usize] = 255;
         }
     }
     IconImage::new(SIDE, IconFormat::Mask, &mask)
@@ -755,17 +1173,62 @@ mod tests {
         }
     }
 
+    fn texts(store: &Store) -> Vec<&str> {
+        store.notes.iter().map(|note| note.text.as_str()).collect()
+    }
+
+    fn ui<'a>(store: &'a Store, confirm: &'a Confirm, state: &'a DockState) -> Ui<'a> {
+        Ui {
+            store,
+            confirm,
+            state,
+            now: Instant::now(),
+            unix: 1_000,
+        }
+    }
+
     #[test]
-    fn storage_round_trips_notes_and_escapes() {
+    fn storage_round_trips_notes_times_and_escapes() {
         let temp = TempDir::new();
         let mut store = Store::load(Some(temp.path()));
-        assert!(store.add("buy milk"));
-        assert!(store.add("path C:\\temp"));
-        assert!(store.add("  spaced  "));
+        assert!(store.add("buy milk", 100));
+        assert!(store.add("path C:\\temp", 200));
+        assert!(store.add("  spaced  ", 300));
         store.save().unwrap();
 
         let loaded = Store::load(Some(temp.path()));
-        assert_eq!(loaded.notes, ["spaced", "path C:\\temp", "buy milk"]);
+        assert_eq!(texts(&loaded), ["spaced", "path C:\\temp", "buy milk"]);
+        assert_eq!(
+            loaded
+                .notes
+                .iter()
+                .map(|note| note.created)
+                .collect::<Vec<_>>(),
+            [Some(300), Some(200), Some(100)]
+        );
+    }
+
+    #[test]
+    fn old_lines_without_a_time_still_load() {
+        let temp = TempDir::new();
+        let file = temp.path().join(DATA_FILE);
+        fs::write(&file, "alpha\nbeta\ngamma\n").unwrap();
+
+        let mut store = Store::load(Some(temp.path()));
+        assert_eq!(texts(&store), ["alpha", "beta", "gamma"]);
+        assert!(store.notes.iter().all(|note| note.created.is_none()));
+
+        // Nothing changed, so nothing is rewritten.
+        store.save().unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "alpha\nbeta\ngamma\n");
+
+        // A new note joins the old ones, which keep their plain lines.
+        store.add("fresh", 42);
+        store.save().unwrap();
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "42\tfresh\nalpha\nbeta\ngamma\n"
+        );
     }
 
     #[test]
@@ -773,14 +1236,14 @@ mod tests {
         let temp = TempDir::new();
         let file = temp.path().join(DATA_FILE);
         let mut store = Store::load(Some(temp.path()));
-        store.add("first");
+        store.add("first", 7);
         store.save().unwrap();
-        assert_eq!(fs::read_to_string(&file).unwrap(), "first\n");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "7\tfirst\n");
         assert!(!temp.path().join("notes.tmp").exists());
 
-        store.add("second");
+        store.add("second", 8);
         store.save().unwrap();
-        assert_eq!(fs::read_to_string(&file).unwrap(), "second\nfirst\n");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "8\tsecond\n7\tfirst\n");
 
         // A clean store does not touch the disk: deleting the file behind its
         // back leaves nothing recreated.
@@ -797,7 +1260,7 @@ mod tests {
         fs::write(&file, original).unwrap();
 
         let mut store = Store::load(Some(temp.path()));
-        assert_eq!(store.notes, ["alpha", "gamma"]);
+        assert_eq!(texts(&store), ["alpha", "gamma"]);
         assert!(!file.exists());
         let bad: Vec<_> = fs::read_dir(temp.path())
             .unwrap()
@@ -819,52 +1282,123 @@ mod tests {
     #[test]
     fn a_missing_data_folder_keeps_notes_in_memory() {
         let mut store = Store::load(None);
-        assert!(store.add("only here"));
+        assert!(store.add("only here", 5));
         store.save().unwrap();
         assert!(store.path.is_none());
-        assert_eq!(store.notes, ["only here"]);
+        assert_eq!(texts(&store), ["only here"]);
     }
 
     #[test]
     fn count_and_byte_limits_hold() {
         let mut store = Store::load(None);
         for index in 0..=MAX_NOTES {
-            assert!(store.add(&format!("note {index}")));
+            assert!(store.add(&format!("note {index}"), index as u64));
         }
         assert_eq!(store.notes.len(), MAX_NOTES);
-        assert_eq!(store.notes[0], format!("note {MAX_NOTES}"));
-        assert_eq!(store.notes[MAX_NOTES - 1], "note 1");
+        assert_eq!(store.notes[0].text, format!("note {MAX_NOTES}"));
+        assert_eq!(store.notes[MAX_NOTES - 1].text, "note 1");
 
         // 200 two-byte characters are 400 bytes; the cut lands on a boundary.
         let wide = "\u{e9}".repeat(200);
-        assert!(store.add(&wide));
+        assert!(store.add(&wide, 1));
         let note = store.latest().unwrap();
-        assert_eq!(note.len(), MAX_NOTE);
-        assert_eq!(note.chars().count(), MAX_NOTE / 2);
+        assert_eq!(note.text.len(), MAX_NOTE);
+        assert_eq!(note.text.chars().count(), MAX_NOTE / 2);
 
         // One byte over drops the last character instead of splitting it.
         let edge = format!("{}\u{e9}", "a".repeat(MAX_NOTE - 1));
-        assert!(store.add(&edge));
+        assert!(store.add(&edge, 2));
         let note = store.latest().unwrap();
-        assert_eq!(note.len(), MAX_NOTE - 1);
-        assert!(note.bytes().all(|byte| byte == b'a'));
+        assert_eq!(note.text.len(), MAX_NOTE - 1);
+        assert!(note.text.bytes().all(|byte| byte == b'a'));
     }
 
     #[test]
-    fn repeated_notes_move_to_the_front() {
+    fn repeated_notes_move_to_the_front_with_a_new_time() {
         let mut store = Store::load(None);
-        store.add("one");
-        store.add("two");
-        store.add("one");
-        assert_eq!(store.notes, ["one", "two"]);
+        store.add("one", 1);
+        store.add("two", 2);
+        store.add("one", 3);
+        assert_eq!(texts(&store), ["one", "two"]);
+        assert_eq!(store.notes[0].created, Some(3));
+        assert_eq!(store.notes[1].created, Some(2));
+    }
+
+    #[test]
+    fn wheel_moves_through_the_notes_and_stops_at_both_ends() {
+        let mut state = DockState::default();
+        assert!(!state.wheel(-1, 0));
+        assert_eq!(state.shown, 0);
+
+        assert!(state.wheel(-1, 5));
+        assert_eq!(state.shown, 1);
+        assert!(state.wheel(-3, 5));
+        assert_eq!(state.shown, 4);
+        assert!(!state.wheel(-1, 5));
+        assert_eq!(state.shown, 4);
+        assert!(state.wheel(2, 5));
+        assert_eq!(state.shown, 2);
+        assert!(state.wheel(10, 5));
+        assert_eq!(state.shown, 0);
+        assert!(!state.wheel(1, 5));
+        assert_eq!(state.shown, 0);
+
+        // A shorter list pulls the selection back in.
+        state.wheel(-1, 5);
+        state.reset(1);
+        assert_eq!(state.shown, 0);
+    }
+
+    #[test]
+    fn copy_feedback_lasts_one_and_a_half_seconds() {
+        let start = Instant::now();
+        let mut state = DockState::default();
+        assert!(!state.copied(start));
+        state.mark_copied(start);
+        assert!(state.copied(start));
+        assert!(state.copied(start + Duration::from_millis(1_499)));
+        assert!(!state.copied(start + COPY_FEEDBACK));
+        assert_eq!(state.deadline(), Some(start + COPY_FEEDBACK));
+        assert!(!state.expire(start + Duration::from_millis(1_499)));
+        assert!(state.expire(start + COPY_FEEDBACK));
+        assert!(state.deadline().is_none());
+
+        // Moving to another note drops the stale feedback immediately.
+        state.mark_copied(start);
+        assert!(state.wheel(-1, 3));
+        assert!(!state.copied(start));
+    }
+
+    #[test]
+    fn ages_read_naturally_and_refresh_at_their_boundaries() {
+        let now = 1_700_000_000;
+        assert_eq!(age_text(now, now), "just now");
+        assert_eq!(age_text(now + 59, now), "just now");
+        assert_eq!(age_text(now + 120, now), "2 min ago");
+        assert_eq!(age_text(now + 3 * 3_600, now), "3 h ago");
+        assert_eq!(age_text(now + 25 * 3_600, now), "yesterday");
+        assert_eq!(next_age_change(now, now), Some(60));
+        assert_eq!(next_age_change(now + 120, now), Some(60));
+        assert_eq!(next_age_change(now + 3_600, now), Some(3_600));
+        assert_eq!(next_age_change(now + 86_400, now), Some(86_400));
+        assert_eq!(next_age_change(now + 3 * 86_400, now), None);
+    }
+
+    #[test]
+    fn dates_use_the_month_name_and_a_year_only_when_it_differs() {
+        // 1970-01-01, then 1970-03-01 (day 59), then a date in 1971.
+        assert_eq!(date_text(0, 3 * 86_400), "Jan 1");
+        assert_eq!(date_text(59 * 86_400, 60 * 86_400), "Mar 1");
+        assert_eq!(date_text(0, 400 * 86_400), "Jan 1, 1970");
+        assert_eq!(age_text(3 * 86_400, 0), "Jan 1");
     }
 
     #[test]
     fn query_rows_cover_empty_add_and_matches() {
         let mut store = Store::load(None);
-        store.add("buy milk");
-        store.add("call dentist");
-        store.add("milk tea");
+        store.add("buy milk", 1);
+        store.add("call dentist", 2);
+        store.add("milk tea", 3);
         let mut results = Vec::new();
 
         let items = launcher_items(&store, "milk", &mut results).unwrap();
@@ -904,8 +1438,8 @@ mod tests {
     #[test]
     fn delete_rows_remove_the_named_note() {
         let mut store = Store::load(None);
-        store.add("buy milk");
-        store.add("milk tea");
+        store.add("buy milk", 1);
+        store.add("milk tea", 2);
         let mut results = Vec::new();
 
         let items = launcher_items(&store, "-milk", &mut results).unwrap();
@@ -920,7 +1454,7 @@ mod tests {
         };
         assert_eq!(text, "milk tea");
         assert!(store.delete(text));
-        assert_eq!(store.notes, ["buy milk"]);
+        assert_eq!(texts(&store), ["buy milk"]);
 
         // A lone dash is ordinary text, so it can still be added.
         let items = launcher_items(&store, "-", &mut results).unwrap();
@@ -945,60 +1479,123 @@ mod tests {
     }
 
     #[test]
-    fn dock_menu_and_tile_follow_the_notes() {
+    fn dock_card_hover_menu_and_tile_follow_the_shown_note() {
         let temp = TempDir::new();
         let mut store = Store::load(Some(temp.path()));
-        let empty = dock_view(&store, &Confirm::default(), Instant::now()).unwrap();
+        let confirm = Confirm::default();
+        let mut state = DockState::default();
+
+        let empty = dock_view(&ui(&store, &confirm, &state)).unwrap();
+        let card = empty.card.as_ref().unwrap();
+        assert_eq!(card.title.as_str(), "No notes");
+        assert_eq!(
+            card.subtitle.as_ref().unwrap().as_str(),
+            "Type note \u{2026} in the launcher"
+        );
+        assert!(card.action.is_none());
+        assert!(card.scroll.is_none());
         assert!(empty.menu.iter().all(|item| match item {
             MenuItem::Item { disabled, .. } => *disabled,
             MenuItem::Separator => true,
         }));
+        let rows: Vec<_> = empty.hover.as_ref().unwrap().rows().collect();
+        assert!(matches!(rows[0], HoverRow::Line { text } if text.as_str() == "No notes yet"));
         assert!(matches!(tile(&store).unwrap().state, TileState::Off));
         assert!(tile(&store).unwrap().action.is_none());
 
-        store.add("remember this");
-        let view = dock_view(&store, &Confirm::default(), Instant::now()).unwrap();
+        store.add("remember this", 950);
+        store.add("and this", 990);
+        state.wheel(-1, store.notes.len());
+        let view = dock_view(&ui(&store, &confirm, &state)).unwrap();
+        let card = view.card.as_ref().unwrap();
+        assert_eq!(card.title.as_str(), "remember this");
+        assert_eq!(
+            card.subtitle.as_ref().unwrap().as_str(),
+            "just now \u{00b7} 2 of 2"
+        );
+        assert_eq!(card.action, Some(Action::Plugin(COPY_SHOWN)));
+        assert_eq!(card.scroll, Some(SCROLL_NOTES));
         let rows: Vec<_> = view.hover.as_ref().unwrap().rows().collect();
-        assert!(matches!(rows[0], HoverRow::Line { text } if text.as_str() == "remember this"));
+        assert!(
+            matches!(rows[0], HoverRow::Line { text } if text.as_str() == "and this \u{00b7} just now")
+        );
         assert!(matches!(
             rows[1],
-            HoverRow::Text { label, value } if label.as_str() == "Notes" && value.as_str() == "1"
+            HoverRow::IconText { icon: Icon::CustomAccent(MARK_ICON), text }
+                if text.as_str() == "remember this \u{00b7} just now"
         ));
+        assert!(matches!(rows[2], HoverRow::Line { text } if text.as_str() == "2 notes"));
         let menu: Vec<_> = view.menu.iter().collect();
         assert!(matches!(
-            menu[2],
+            menu[0],
+            MenuItem::Item { label, disabled: false, .. } if label.as_str() == "Copy"
+        ));
+        assert!(matches!(
+            menu[1],
+            MenuItem::Item { label, disabled: false, .. } if label.as_str() == "Delete this note"
+        ));
+        assert!(matches!(menu[2], MenuItem::Separator));
+        assert!(matches!(
+            menu[3],
             MenuItem::Item { label, disabled: false, .. } if label.as_str() == "Clear all"
         ));
 
         let mut confirm = Confirm::default();
         confirm.click(Instant::now());
-        let view = dock_view(&store, &confirm, Instant::now()).unwrap();
+        let view = dock_view(&ui(&store, &confirm, &state)).unwrap();
         let menu: Vec<_> = view.menu.iter().collect();
         assert!(matches!(
-            menu[2],
+            menu[3],
             MenuItem::Item { label, .. } if label.as_str() == "Confirm clear all"
         ));
 
         let tile = tile(&store).unwrap();
-        assert!(matches!(tile.state, TileState::Value(text) if text.as_str() == "remember this"));
+        assert!(matches!(tile.state, TileState::Value(text) if text.as_str() == "and this"));
         assert_eq!(tile.action, Some(TILE_COPY));
     }
 
     #[test]
-    fn memory_only_storage_says_so() {
-        let store = Store::load(None);
-        let view = dock_view(&store, &Confirm::default(), Instant::now()).unwrap();
-        let rows: Vec<_> = view.hover.as_ref().unwrap().rows().collect();
-        assert!(
-            matches!(rows[0], HoverRow::Line { text } if text.as_str() == "Kept in memory only")
-        );
+    fn the_shown_note_is_the_one_the_menu_deletes() {
+        let mut store = Store::load(None);
+        store.add("first", 1);
+        store.add("second", 2);
+        store.add("third", 3);
+        let mut state = DockState::default();
+        assert!(state.wheel(-1, store.notes.len()));
+        assert_eq!(store.notes[state.shown].text, "second");
+
+        assert!(delete_shown(&mut store, &mut state));
+        assert_eq!(texts(&store), ["third", "first"]);
+        assert_eq!(state.shown, 1);
+        assert_eq!(store.notes[state.shown].text, "first");
+
+        assert!(delete_shown(&mut store, &mut state));
+        assert_eq!(texts(&store), ["third"]);
+        assert_eq!(state.shown, 0);
+
+        assert!(delete_shown(&mut store, &mut state));
+        assert!(store.notes.is_empty());
+        assert!(!delete_shown(&mut store, &mut state));
     }
 
     #[test]
-    fn icon_is_a_square_mask() {
-        let icon = note_icon().unwrap();
-        assert_eq!(icon.side(), 16);
-        assert_eq!(icon.format(), IconFormat::Mask);
+    fn memory_only_storage_says_so() {
+        let mut store = Store::load(None);
+        store.add("only here", 1);
+        let view = dock_view(&ui(&store, &Confirm::default(), &DockState::default())).unwrap();
+        let rows: Vec<_> = view.hover.as_ref().unwrap().rows().collect();
+        assert!(matches!(
+            rows.last(),
+            Some(HoverRow::Line { text }) if text.as_str() == "1 note \u{00b7} memory only"
+        ));
+    }
+
+    #[test]
+    fn icons_are_square_masks() {
+        for icon in [note_icon().unwrap(), mark_icon().unwrap()] {
+            assert_eq!(icon.side(), 16);
+            assert_eq!(icon.format(), IconFormat::Mask);
+        }
     }
 
     #[test]
@@ -1035,6 +1632,7 @@ mod tests {
             &requests,
             Store::load(Some(temp.path())),
             || 0,
+            || 1_000,
         )
         .unwrap();
 
@@ -1061,6 +1659,8 @@ mod tests {
         assert_eq!(results, [(query, "Add note".to_owned())]);
         assert_eq!(replies, [(query, true)]);
         assert_eq!(tiles.last().unwrap().as_deref(), Some("first note"));
-        assert_eq!(Store::load(Some(temp.path())).notes, ["first note"]);
+        let loaded = Store::load(Some(temp.path()));
+        assert_eq!(texts(&loaded), ["first note"]);
+        assert_eq!(loaded.notes[0].created, Some(1_000));
     }
 }
