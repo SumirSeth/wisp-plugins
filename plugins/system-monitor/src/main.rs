@@ -276,7 +276,6 @@ fn percent(part: u64, whole: u64) -> u8 {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct History {
     cpu: [u8; HISTORY],
-    memory: [u8; HISTORY],
     len: usize,
     next: usize,
 }
@@ -285,7 +284,6 @@ impl Default for History {
     fn default() -> Self {
         Self {
             cpu: [0; HISTORY],
-            memory: [0; HISTORY],
             len: 0,
             next: 0,
         }
@@ -293,31 +291,33 @@ impl Default for History {
 }
 
 impl History {
-    fn push(&mut self, cpu: u8, memory: u8) {
+    fn push(&mut self, cpu: u8) {
         self.cpu[self.next] = cpu.min(100);
-        self.memory[self.next] = memory.min(100);
         self.next = (self.next + 1) % HISTORY;
         self.len = (self.len + 1).min(HISTORY);
     }
 
+    /// The CPU history scaled to its recent peak, so an idle machine still
+    /// shows its shape while the floor keeps a near-idle line low and calm.
     fn cpu_graph(&self) -> Result<Graph, api::Error> {
         graph(&self.cpu, self.len, self.next)
     }
-
-    fn memory_graph(&self) -> Result<Graph, api::Error> {
-        graph(&self.memory, self.len, self.next)
-    }
 }
 
-/// Copies a ring's samples oldest first into a graph.
+/// Copies a ring's samples oldest first into a graph, scaled so the peak,
+/// or [`GRAPH_FLOOR`] if higher, reaches the top.
 fn graph(samples: &[u8; HISTORY], len: usize, next: usize) -> Result<Graph, api::Error> {
+    let slots = (0..len).map(|index| samples[(next + HISTORY - len + index) % HISTORY]);
+    let ceiling = u16::from(slots.clone().max().unwrap_or(0).max(GRAPH_FLOOR));
     let mut graph = Graph::default();
-    for index in 0..len {
-        let slot = (next + HISTORY - len + index) % HISTORY;
-        graph.push(samples[slot])?;
+    for sample in slots {
+        graph.push(((u16::from(sample) * 100 + ceiling / 2) / ceiling).min(100) as u8)?;
     }
     Ok(graph)
 }
+
+/// The lowest peak a graph is scaled to, in percent.
+const GRAPH_FLOOR: u8 = 20;
 
 #[derive(Default)]
 struct App {
@@ -328,7 +328,7 @@ struct App {
 impl App {
     fn update(&mut self, sample: Sample) {
         self.sample = sample;
-        self.history.push(sample.cpu, sample.memory);
+        self.history.push(sample.cpu);
     }
 
     fn hover(&self) -> Result<HoverCard, api::Error> {
@@ -338,14 +338,17 @@ impl App {
             value: Text::new(percent_text(self.sample.cpu).as_str())?,
             graph: self.history.cpu_graph()?,
         })?;
-        card.push(HoverRow::Graph {
-            label: Text::new("Memory")?,
-            value: Text::new(percent_text(self.sample.memory).as_str())?,
-            graph: self.history.memory_graph()?,
-        })?;
-        card.push(HoverRow::Text {
-            label: Text::new("In use")?,
-            value: Text::new(memory_in_use_text(self.sample.used, self.sample.total).as_str())?,
+        // Memory barely moves, so a bar says more than a flat graph.
+        let mut memory = Buffer::<48>::new();
+        let _ = write!(
+            memory,
+            "Memory {} \u{00b7} {}",
+            percent_text(self.sample.memory).as_str(),
+            memory_in_use_text(self.sample.used, self.sample.total).as_str()
+        );
+        card.push(HoverRow::Progress {
+            label: Text::new(memory.as_str())?,
+            fraction: u16::from(self.sample.memory.min(100)) * (api::PROGRESS_STEPS / 100),
         })?;
         Ok(card)
     }
@@ -540,31 +543,35 @@ mod tests {
     fn history_keeps_the_newest_samples_oldest_first() {
         let mut history = History::default();
         for value in 0..60u8 {
-            history.push(value, 100 - value);
+            history.push(value);
         }
         assert_eq!(history.len, HISTORY);
+        // 12..=59 remain, scaled so the peak of 59 reaches the top.
         let cpu = history.cpu_graph().unwrap();
-        let memory = history.memory_graph().unwrap();
         assert_eq!(cpu.samples().len(), HISTORY);
-        assert_eq!(cpu.samples()[0], 12);
-        assert_eq!(cpu.samples()[HISTORY - 1], 59);
-        assert_eq!(memory.samples()[0], 100 - 12);
-        assert_eq!(memory.samples()[HISTORY - 1], 100 - 59);
+        assert_eq!(cpu.samples()[0], 20);
+        assert_eq!(cpu.samples()[HISTORY - 1], 100);
+    }
+
+    #[test]
+    fn a_near_idle_graph_stays_low_under_the_floor() {
+        let mut history = History::default();
+        history.push(2);
+        history.push(4);
+        assert_eq!(history.cpu_graph().unwrap().samples(), [10, 20]);
     }
 
     #[test]
     fn history_starts_short_and_caps_samples() {
         let mut history = History::default();
-        history.push(101, 200);
+        history.push(101);
         assert_eq!(history.len, 1);
-        let cpu = history.cpu_graph().unwrap();
-        assert_eq!(cpu.samples(), [100]);
-        assert_eq!(history.memory_graph().unwrap().samples(), [100]);
+        assert_eq!(history.cpu_graph().unwrap().samples(), [100]);
         for _ in 0..HISTORY * 2 {
-            history.push(50, 40);
+            history.push(50);
         }
         assert_eq!(history.len, HISTORY);
-        assert_eq!(history.cpu_graph().unwrap().samples(), [50; HISTORY]);
+        assert_eq!(history.cpu_graph().unwrap().samples(), [100; HISTORY]);
     }
 
     #[test]
@@ -579,13 +586,13 @@ mod tests {
         assert_eq!(button.action, Some(Action::OpenApp(0)));
         assert_eq!(button.badge, None);
         assert_eq!(button.icon, Icon::Custom(PULSE_ICON));
-        assert_eq!(button.graph.as_ref().unwrap().samples(), [23]);
+        assert_eq!(button.graph.as_ref().unwrap().samples(), [100]);
         assert_eq!(view.menu.len(), 1);
         assert_eq!(view.menu[0].action(), Some(Action::OpenApp(0)));
     }
 
     #[test]
-    fn the_hover_card_shows_cpu_memory_and_in_use() {
+    fn the_hover_card_shows_a_cpu_graph_and_a_memory_bar() {
         let mut app = App::default();
         for value in [10, 20, 23] {
             app.update(sample(value, 61));
@@ -593,15 +600,12 @@ mod tests {
         let card = app.hover().unwrap();
         assert_eq!(card.title.as_str(), "System");
         let rows: Vec<_> = card.rows().collect();
-        assert_eq!(rows.len(), 3);
+        assert_eq!(rows.len(), 2);
         assert!(matches!(rows[0], HoverRow::Graph { label, value, graph }
             if label.as_str() == "CPU" && value.as_str() == "23%"
-                && graph.samples() == [10, 20, 23]));
-        assert!(matches!(rows[1], HoverRow::Graph { label, value, graph }
-            if label.as_str() == "Memory" && value.as_str() == "61%"
-                && graph.samples() == [61, 61, 61]));
-        assert!(matches!(rows[2], HoverRow::Text { label, value }
-            if label.as_str() == "In use" && value.as_str() == "7.3 of 16 GB"));
+                && graph.samples() == [43, 87, 100]));
+        assert!(matches!(rows[1], HoverRow::Progress { label, fraction }
+            if label.as_str() == "Memory 61% \u{00b7} 7.3 of 16 GB" && *fraction == 610));
     }
 
     #[test]

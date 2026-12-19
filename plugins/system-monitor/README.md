@@ -1,7 +1,7 @@
 # System Monitor
 
-One dock chip shows a CPU sparkline. Hover it to see CPU and memory history and
-the memory in use. Click the chip, or choose **Open Task Manager**, to open Task
+One dock chip shows the last 96 seconds of CPU use, scaled to the recent peak.
+Hover it for the CPU percentage and a memory bar with the memory in use. Click the chip, or choose **Open Task Manager**, to open Task
 Manager.
 
 It reads Windows' own counters every two seconds. It updates Wisp only when a
