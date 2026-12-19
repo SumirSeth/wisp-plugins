@@ -16,7 +16,7 @@ use windows::Win32::{
 };
 use windows::core::PWSTR;
 use wisp_plugin_api::{
-    self as api, Action, Card, DockView, HoverCard, HoverRow, Icon, IconFormat, IconImage,
+    self as api, Action, Art, Card, DockView, HoverCard, HoverRow, Icon, IconFormat, IconImage,
     LauncherItem, LauncherItems, Menu, MenuItem, Message, Route, Section, Text, Tile, TileIndex,
     TileState,
     lifecycle::{Plugin, PluginEvent},
@@ -25,8 +25,9 @@ use wisp_plugin_api::{
 const ID: &str = "notes@wisp";
 /// The note glyph used by the dock card, launcher rows and the Now tile.
 const NOTE_ICON: u16 = 1;
-/// The small chevron that marks the note shown on the dock in the hover list.
-const MARK_ICON: u16 = 2;
+/// The plugin's icon, 48 px RGB, as the card's picture.
+const ART: &[u8] = include_bytes!("../art.rgb");
+const ART_SIDE: usize = 48;
 const MAX_NOTES: usize = 500;
 const MAX_NOTE: usize = 256;
 const DATA_FILE: &str = "notes.txt";
@@ -34,7 +35,7 @@ const DATA_FILE: &str = "notes.txt";
 const CONFIRM: Duration = Duration::from_secs(5);
 /// How long the card says "Copied" after a copy.
 const COPY_FEEDBACK: Duration = Duration::from_millis(1_500);
-/// Notes the hover card lists, leaving one row for the count.
+/// Notes the hover card lists, leaving one row for the footer.
 const HOVER_NOTES: usize = api::MAX_HOVER_ROWS - 1;
 /// Clipboard format 13, CF_UNICODETEXT.
 const CF_UNICODETEXT: u32 = 13;
@@ -91,10 +92,6 @@ fn run(mut pipe: pipe::Pipe, data: Option<PathBuf>) -> Result<(), Box<dyn std::e
     write_message(&connection.reply(tick(), id, true)?, &mut pipe)?;
     write_message(
         &connection.register_icon(NOTE_ICON, note_icon()?)?,
-        &mut pipe,
-    )?;
-    write_message(
-        &connection.register_icon(MARK_ICON, mark_icon()?)?,
         &mut pipe,
     )?;
 
@@ -445,8 +442,8 @@ fn card(ui: &Ui<'_>) -> Result<Card, api::Error> {
         title,
         subtitle,
         app: None,
-        art: None,
-        icon: Some(Icon::Custom(NOTE_ICON)),
+        art: Some(Art::new(ART_SIDE, ART)?),
+        icon: None,
         action,
         scroll,
     })
@@ -456,10 +453,12 @@ fn subtitle(ui: &Ui<'_>, note: &Note) -> String {
     if ui.state.copied(ui.now) {
         return "Copied".to_owned();
     }
-    let position = format!("{} of {}", ui.state.shown + 1, ui.store.notes.len());
-    match note.age(ui.unix) {
-        Some(age) => format!("{age} \u{00b7} {position}"),
-        None => position,
+    let count = ui.store.notes.len();
+    let position = (count > 1).then(|| format!("{} of {count}", ui.state.shown + 1));
+    match (note.age(ui.unix), position) {
+        (Some(age), _) => age,
+        (None, Some(position)) => position,
+        (None, None) => String::new(),
     }
 }
 
@@ -475,41 +474,29 @@ fn hover(ui: &Ui<'_>) -> Result<HoverCard, api::Error> {
         })?;
         return Ok(hover);
     }
-    // A window that ends at the shown note keeps it visible after wheeling,
-    // while a fresh card still starts at the newest note.
-    let start = if notes.len() <= HOVER_NOTES {
-        0
-    } else {
-        ui.state
-            .shown
-            .saturating_sub(HOVER_NOTES - 1)
-            .min(notes.len() - HOVER_NOTES)
-    };
-    let end = (start + HOVER_NOTES).min(notes.len());
-    for (index, note) in notes.iter().enumerate().take(end).skip(start) {
-        let text = row_text(&note.text, note.age(ui.unix).as_deref(), api::MAX_LABEL);
-        if index == ui.state.shown {
-            hover.push(HoverRow::IconText {
-                icon: Icon::CustomAccent(MARK_ICON),
-                text: Text::new(&text)?,
-            })?;
-        } else {
-            hover.push(HoverRow::Line {
-                text: Text::new(&text)?,
-            })?;
-        }
+    // The list starts at the note on the dock, so wheeling walks the card
+    // and the list together.
+    let end = (ui.state.shown + HOVER_NOTES).min(notes.len());
+    for note in &notes[ui.state.shown..end] {
+        let age = note.age(ui.unix).unwrap_or_default();
+        hover.push(HoverRow::Text {
+            label: Text::new(&clip(&note.text, api::MAX_LABEL))?,
+            value: Text::new(if age.is_empty() { "\u{2014}" } else { &age })?,
+        })?;
     }
-    let mut summary = format!(
-        "{} note{}",
-        notes.len(),
-        if notes.len() == 1 { "" } else { "s" }
-    );
+    let more = notes.len() - end + ui.state.shown;
+    let mut footer = Vec::new();
+    if more > 0 {
+        footer.push(format!("{more} more"));
+    }
     if ui.store.path.is_none() {
-        summary.push_str(" \u{00b7} memory only");
+        footer.push("memory only".to_owned());
     }
-    hover.push(HoverRow::Line {
-        text: Text::new(&summary)?,
-    })?;
+    if !footer.is_empty() {
+        hover.push(HoverRow::Line {
+            text: Text::new(&footer.join(" \u{00b7} "))?,
+        })?;
+    }
     Ok(hover)
 }
 
@@ -716,13 +703,6 @@ fn age_deadline(now: Instant, unix: u64, store: &Store) -> Option<Instant> {
         .filter_map(|created| next_age_change(unix, created))
         .min()
         .map(|seconds| now + Duration::from_secs(seconds))
-}
-
-/// The age goes first: the host clips long rows at the end, and the note
-/// still reads when it loses its tail.
-fn row_text(note: &str, age: Option<&str>, max: usize) -> String {
-    let prefix = age.map_or_else(String::new, |age| format!("{age} \u{00b7} "));
-    format!("{prefix}{}", clip(note, max.saturating_sub(prefix.len())))
 }
 
 // --- Launcher ---------------------------------------------------------------
@@ -1127,23 +1107,6 @@ fn note_icon() -> Result<IconImage, api::Error> {
     IconImage::new(SIDE, IconFormat::Mask, &mask)
 }
 
-/// A small right chevron that marks the note shown on the dock.
-fn mark_icon() -> Result<IconImage, api::Error> {
-    const SIDE: usize = 16;
-    let mut mask = [0u8; SIDE * SIDE];
-    for y in 0..SIDE {
-        let distance = (y as i32 - 8).abs();
-        if distance > 5 {
-            continue;
-        }
-        let x = 7 + (5 - distance);
-        for x in x..=(x + 1) {
-            mask[y * SIDE + x as usize] = 255;
-        }
-    }
-    IconImage::new(SIDE, IconFormat::Mask, &mask)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1511,22 +1474,18 @@ mod tests {
         let view = dock_view(&ui(&store, &confirm, &state)).unwrap();
         let card = view.card.as_ref().unwrap();
         assert_eq!(card.title.as_str(), "remember this");
-        assert_eq!(
-            card.subtitle.as_ref().unwrap().as_str(),
-            "just now \u{00b7} 2 of 2"
-        );
+        assert_eq!(card.subtitle.as_ref().unwrap().as_str(), "just now");
         assert_eq!(card.action, Some(Action::Plugin(COPY_SHOWN)));
         assert_eq!(card.scroll, Some(SCROLL_NOTES));
+        // The list starts at the shown note; the newer one is counted.
         let rows: Vec<_> = view.hover.as_ref().unwrap().rows().collect();
-        assert!(
-            matches!(rows[0], HoverRow::Line { text } if text.as_str() == "just now \u{00b7} and this")
-        );
         assert!(matches!(
-            rows[1],
-            HoverRow::IconText { icon: Icon::CustomAccent(MARK_ICON), text }
-                if text.as_str() == "just now \u{00b7} remember this"
+            rows[0],
+            HoverRow::Text { label, value }
+                if label.as_str() == "remember this" && value.as_str() == "just now"
         ));
-        assert!(matches!(rows[2], HoverRow::Line { text } if text.as_str() == "2 notes"));
+        assert!(matches!(rows[1], HoverRow::Line { text } if text.as_str() == "1 more"));
+        assert_eq!(rows.len(), 2);
         let menu: Vec<_> = view.menu.iter().collect();
         assert!(matches!(
             menu[0],
@@ -1588,16 +1547,15 @@ mod tests {
         let rows: Vec<_> = view.hover.as_ref().unwrap().rows().collect();
         assert!(matches!(
             rows.last(),
-            Some(HoverRow::Line { text }) if text.as_str() == "1 note \u{00b7} memory only"
+            Some(HoverRow::Line { text }) if text.as_str() == "memory only"
         ));
     }
 
     #[test]
     fn icons_are_square_masks() {
-        for icon in [note_icon().unwrap(), mark_icon().unwrap()] {
-            assert_eq!(icon.side(), 16);
-            assert_eq!(icon.format(), IconFormat::Mask);
-        }
+        let icon = note_icon().unwrap();
+        assert_eq!(icon.side(), 16);
+        assert_eq!(icon.format(), IconFormat::Mask);
     }
 
     #[test]
