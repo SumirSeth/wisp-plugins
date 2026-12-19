@@ -10,19 +10,16 @@ the newest note that matches.
 
 ## Dock
 
-The dock card shows the note you are looking at and its age.
+The dock shows one Quick Notes button. A count badge appears when you have
+notes.
 
-- Click the card to copy the shown note. The subtitle says "Copied" for a
-  moment, then returns to the age.
-- Turn the mouse wheel over the card to flip through notes, newest to oldest
-  and back. Both ends stop.
-- Hover to list the shown note and the ones after it, each with its age, and
-  how many more there are.
-- Right-click for Copy, Delete this note, and Clear all. Clear all asks for a
-  second click ("Confirm clear all") within five seconds.
+- Click the button to open the launcher in note mode, ready to type.
+- Hover to list the newest notes with their ages, and how many more there are.
+- Right-click for Copy latest, Delete latest, and Clear all. Clear all asks for
+  a second click ("Confirm clear all") within five seconds.
 - The Now tile shows the latest note; clicking it copies that note.
 
-Without notes the card reads "No notes" with a hint to use the launcher.
+Without notes the hover card reads "No notes yet" and "Click to add one".
 
 Notes are limited to 500 entries of 256 bytes each and live in `notes.txt` in
 the plugin's data folder (`plugin-data/notes@wisp` next to Wisp's `config.toml`).

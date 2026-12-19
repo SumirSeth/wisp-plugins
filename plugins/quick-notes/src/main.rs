@@ -16,36 +16,29 @@ use windows::Win32::{
 };
 use windows::core::PWSTR;
 use wisp_plugin_api::{
-    self as api, Action, Art, Card, DockView, HoverCard, HoverRow, Icon, IconFormat, IconImage,
+    self as api, Action, Badge, Button, DockView, HoverCard, HoverRow, Icon, IconFormat, IconImage,
     LauncherItem, LauncherItems, Menu, MenuItem, Message, Route, Section, Text, Tile, TileIndex,
     TileState,
     lifecycle::{Plugin, PluginEvent},
 };
 
 const ID: &str = "notes@wisp";
-/// The note glyph used by the dock card, launcher rows and the Now tile.
+/// The note glyph used by the dock button, launcher rows and the Now tile.
 const NOTE_ICON: u16 = 1;
-/// The plugin's icon, 48 px RGB, as the card's picture.
-const ART: &[u8] = include_bytes!("../art.rgb");
-const ART_SIDE: usize = 48;
 const MAX_NOTES: usize = 500;
 const MAX_NOTE: usize = 256;
 const DATA_FILE: &str = "notes.txt";
 /// How long "Confirm clear all" stays armed.
 const CONFIRM: Duration = Duration::from_secs(5);
-/// How long the card says "Copied" after a copy.
-const COPY_FEEDBACK: Duration = Duration::from_millis(1_500);
 /// Notes the hover card lists, leaving one row for the footer.
 const HOVER_NOTES: usize = api::MAX_HOVER_ROWS - 1;
 /// Clipboard format 13, CF_UNICODETEXT.
 const CF_UNICODETEXT: u32 = 13;
 
-const COPY_SHOWN: u16 = 1;
-const DELETE_SHOWN: u16 = 2;
+const COPY_LATEST: u16 = 1;
+const DELETE_LATEST: u16 = 2;
 const CLEAR_ALL: u16 = 3;
 const TILE_COPY: u16 = 4;
-/// Wheel input over the dock card. Kept stable across view revisions.
-const SCROLL_NOTES: u16 = 5;
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -134,7 +127,6 @@ fn serve(
     unix: impl Fn() -> u64,
 ) -> Result<(), Failure> {
     let mut confirm = Confirm::default();
-    let mut state = DockState::default();
     let mut published = Published::default();
     let mut results: Vec<LauncherAction> = Vec::new();
     // The host only marks a plugin ready after its first view, so publish the
@@ -146,7 +138,6 @@ fn serve(
         &Ui {
             store: &store,
             confirm: &confirm,
-            state: &state,
             now: Instant::now(),
             unix: unix(),
         },
@@ -155,7 +146,7 @@ fn serve(
     loop {
         let now = Instant::now();
         let now_unix = unix();
-        if confirm.expire(now) | state.expire(now) {
+        if confirm.expire(now) {
             publish(
                 &mut pipe,
                 connection,
@@ -163,20 +154,15 @@ fn serve(
                 &Ui {
                     store: &store,
                     confirm: &confirm,
-                    state: &state,
                     now,
                     unix: now_unix,
                 },
             )?;
         }
-        let deadline = [
-            confirm.deadline(),
-            state.deadline(),
-            age_deadline(now, now_unix, &store),
-        ]
-        .into_iter()
-        .flatten()
-        .min();
+        let deadline = [confirm.deadline(), age_deadline(now, now_unix, &store)]
+            .into_iter()
+            .flatten()
+            .min();
         let message = match deadline {
             Some(until) => {
                 match requests.recv_timeout(until.saturating_duration_since(Instant::now())) {
@@ -203,33 +189,15 @@ fn serve(
                 let mut saved = false;
                 let accepted = current
                     && match action {
-                        COPY_SHOWN => match store.notes.get(state.shown) {
-                            Some(note) => {
-                                let copied = copy_to_clipboard(&note.text);
-                                if copied {
-                                    state.mark_copied(now);
-                                }
-                                copied
-                            }
-                            None => false,
-                        },
-                        DELETE_SHOWN => {
-                            let deleted = delete_shown(&mut store, &mut state);
-                            saved = deleted;
-                            deleted
+                        COPY_LATEST => store
+                            .latest()
+                            .is_some_and(|note| copy_to_clipboard(&note.text)),
+                        other => {
+                            let (accepted, changed) =
+                                menu_click(other, &mut store, &mut confirm, now);
+                            saved = changed;
+                            accepted
                         }
-                        CLEAR_ALL => match confirm.click(now) {
-                            Clear::Armed => true,
-                            Clear::Taken => {
-                                let cleared = store.clear();
-                                if cleared {
-                                    state.reset(store.notes.len());
-                                }
-                                saved = cleared;
-                                cleared
-                            }
-                        },
-                        _ => false,
                     };
                 write_message(&connection.reply(tick(), id, accepted)?, &mut pipe)?;
                 if saved {
@@ -242,7 +210,6 @@ fn serve(
                     &Ui {
                         store: &store,
                         confirm: &confirm,
-                        state: &state,
                         now,
                         unix: unix(),
                     },
@@ -261,37 +228,13 @@ fn serve(
                         .is_some_and(|note| copy_to_clipboard(&note.text));
                 write_message(&connection.reply(tick(), id, accepted)?, &mut pipe)?;
             }
-            PluginEvent::Scroll {
-                id,
-                action,
-                notches,
-                current,
-                ..
-            } => {
-                let changed = current
-                    && action == SCROLL_NOTES
-                    && state.wheel(notches.get(), store.notes.len());
-                write_message(&connection.reply(tick(), id, changed)?, &mut pipe)?;
-                if changed {
-                    publish(
-                        &mut pipe,
-                        connection,
-                        &mut published,
-                        &Ui {
-                            store: &store,
-                            confirm: &confirm,
-                            state: &state,
-                            now: Instant::now(),
-                            unix: unix(),
-                        },
-                    )?;
-                }
-            }
             PluginEvent::Shortcut { id, .. } => {
                 write_message(&connection.shortcut_reply(tick(), id)?, &mut pipe)?;
             }
+            // No dock part scrolls, so a wheel event has nothing to do.
             PluginEvent::ClockActivate { id, .. }
-            | PluginEvent::NotificationActivate { id, .. } => {
+            | PluginEvent::NotificationActivate { id, .. }
+            | PluginEvent::Scroll { id, .. } => {
                 write_message(&connection.reply(tick(), id, false)?, &mut pipe)?;
             }
             PluginEvent::Query { id, text } => {
@@ -313,17 +256,11 @@ fn serve(
                 let (accepted, changed) = match outcome {
                     Some(LauncherAction::Add(text)) => {
                         let added = store.add(text, unix());
-                        if added {
-                            state.newest();
-                        }
                         (added, added)
                     }
                     Some(LauncherAction::Copy(text)) => (copy_to_clipboard(text), false),
                     Some(LauncherAction::Delete(text)) => {
                         let deleted = store.delete(text);
-                        if deleted {
-                            state.reset(store.notes.len());
-                        }
                         (deleted, deleted)
                     }
                     None => (false, false),
@@ -338,7 +275,6 @@ fn serve(
                         &Ui {
                             store: &store,
                             confirm: &confirm,
-                            state: &state,
                             now: Instant::now(),
                             unix: unix(),
                         },
@@ -372,7 +308,6 @@ struct Published {
 struct Ui<'a> {
     store: &'a Store,
     confirm: &'a Confirm,
-    state: &'a DockState,
     now: Instant,
     unix: u64,
 }
@@ -403,10 +338,11 @@ fn publish(
 }
 
 fn dock_view(ui: &Ui<'_>) -> Result<DockView, api::Error> {
-    let has_notes = !ui.store.notes.is_empty();
+    let count = ui.store.notes.len();
+    let has_notes = count > 0;
     let mut menu = Menu::default();
-    menu.push(menu_item("Copy", COPY_SHOWN, has_notes)?)?;
-    menu.push(menu_item("Delete this note", DELETE_SHOWN, has_notes)?)?;
+    menu.push(menu_item("Copy latest", COPY_LATEST, has_notes)?)?;
+    menu.push(menu_item("Delete latest", DELETE_LATEST, has_notes)?)?;
     menu.push(MenuItem::Separator)?;
     let clear = if ui.confirm.active(ui.now) {
         "Confirm clear all"
@@ -414,52 +350,16 @@ fn dock_view(ui: &Ui<'_>) -> Result<DockView, api::Error> {
         "Clear all"
     };
     menu.push(menu_item(clear, CLEAR_ALL, has_notes)?)?;
-    let tooltip = match ui.store.notes.get(ui.state.shown) {
-        Some(note) => Text::new(&clip(&note.text, api::MAX_TOOLTIP))?,
-        None => Text::new("Quick Notes")?,
-    };
-    let mut view = DockView::card_only(tooltip, card(ui)?, menu);
+    let mut buttons = api::Buttons::default();
+    buttons.push(Button {
+        icon: Icon::Custom(NOTE_ICON),
+        action: Some(Action::OpenLauncher),
+        scroll: None,
+        badge: has_notes.then(|| Badge::Count(u16::try_from(count).unwrap_or(u16::MAX))),
+    })?;
+    let mut view = DockView::new(Text::new("Quick Notes")?, buttons, menu)?;
     view.hover = Some(hover(ui)?);
     Ok(view)
-}
-
-fn card(ui: &Ui<'_>) -> Result<Card, api::Error> {
-    let (title, subtitle, action, scroll) = match ui.store.notes.get(ui.state.shown) {
-        Some(note) => (
-            Text::new(&clip(&note.text, api::MAX_TITLE))?,
-            Text::optional(&subtitle(ui, note)),
-            Some(Action::Plugin(COPY_SHOWN)),
-            Some(SCROLL_NOTES),
-        ),
-        None => (
-            Text::new("No notes")?,
-            Text::optional("Type note \u{2026} in the launcher"),
-            None,
-            None,
-        ),
-    };
-    Ok(Card {
-        title,
-        subtitle,
-        app: None,
-        art: Some(Art::new(ART_SIDE, ART)?),
-        icon: None,
-        action,
-        scroll,
-    })
-}
-
-fn subtitle(ui: &Ui<'_>, note: &Note) -> String {
-    if ui.state.copied(ui.now) {
-        return "Copied".to_owned();
-    }
-    let count = ui.store.notes.len();
-    let position = (count > 1).then(|| format!("{} of {count}", ui.state.shown + 1));
-    match (note.age(ui.unix), position) {
-        (Some(age), _) => age,
-        (None, Some(position)) => position,
-        (None, None) => String::new(),
-    }
 }
 
 fn hover(ui: &Ui<'_>) -> Result<HoverCard, api::Error> {
@@ -470,21 +370,20 @@ fn hover(ui: &Ui<'_>) -> Result<HoverCard, api::Error> {
             text: Text::new("No notes yet")?,
         })?;
         hover.push(HoverRow::Line {
-            text: Text::new("Type note \u{2026} in the launcher")?,
+            text: Text::new("Click to add one")?,
         })?;
         return Ok(hover);
     }
-    // The list starts at the note on the dock, so wheeling walks the card
-    // and the list together.
-    let end = (ui.state.shown + HOVER_NOTES).min(notes.len());
-    for note in &notes[ui.state.shown..end] {
+    // Newest first, as the store keeps them.
+    let end = HOVER_NOTES.min(notes.len());
+    for note in &notes[..end] {
         let age = note.age(ui.unix).unwrap_or_default();
         hover.push(HoverRow::Text {
             label: Text::new(&clip(&note.text, api::MAX_LABEL))?,
             value: Text::new(if age.is_empty() { "\u{2014}" } else { &age })?,
         })?;
     }
-    let more = notes.len() - end + ui.state.shown;
+    let more = notes.len() - end;
     let mut footer = Vec::new();
     if more > 0 {
         footer.push(format!("{more} more"));
@@ -498,6 +397,25 @@ fn hover(ui: &Ui<'_>) -> Result<HoverCard, api::Error> {
         })?;
     }
     Ok(hover)
+}
+
+/// Applies a dock menu click, returning whether the host should accept it and
+/// whether the notes changed.
+fn menu_click(action: u16, store: &mut Store, confirm: &mut Confirm, now: Instant) -> (bool, bool) {
+    match action {
+        DELETE_LATEST => {
+            let deleted = store.delete_at(0);
+            (deleted, deleted)
+        }
+        CLEAR_ALL => match confirm.click(now) {
+            Clear::Armed => (true, false),
+            Clear::Taken => {
+                let cleared = store.clear();
+                (cleared, cleared)
+            }
+        },
+        _ => (false, false),
+    }
 }
 
 fn menu_item(label: &str, action: u16, enabled: bool) -> Result<MenuItem, api::Error> {
@@ -558,80 +476,6 @@ unsafe fn copy_locked(wide: &[u16], bytes: usize) -> bool {
             }
         }
     }
-}
-
-// --- Dock selection ---------------------------------------------------------
-
-/// Which note the dock shows and whether its "Copied" note is still fresh.
-#[derive(Default)]
-struct DockState {
-    shown: usize,
-    copied_until: Option<Instant>,
-}
-
-impl DockState {
-    /// Keeps the selection inside a list that just changed.
-    fn reset(&mut self, len: usize) {
-        self.shown = self.shown.min(len.saturating_sub(1));
-        self.copied_until = None;
-    }
-
-    fn newest(&mut self) {
-        self.shown = 0;
-        self.copied_until = None;
-    }
-
-    /// Moves through the notes, newest at zero. A wheel notch down goes to an
-    /// older note, a notch up to a newer one. Reports whether the shown note
-    /// changed.
-    fn wheel(&mut self, notches: i16, len: usize) -> bool {
-        if len == 0 {
-            return false;
-        }
-        let step = i32::from(notches);
-        let next = if step < 0 {
-            self.shown.saturating_add(step.unsigned_abs() as usize)
-        } else {
-            self.shown.saturating_sub(step as usize)
-        }
-        .min(len - 1);
-        if next == self.shown {
-            return false;
-        }
-        self.shown = next;
-        self.copied_until = None;
-        true
-    }
-
-    fn copied(&self, now: Instant) -> bool {
-        self.copied_until.is_some_and(|until| now < until)
-    }
-
-    fn mark_copied(&mut self, now: Instant) {
-        self.copied_until = Some(now + COPY_FEEDBACK);
-    }
-
-    fn deadline(&self) -> Option<Instant> {
-        self.copied_until
-    }
-
-    /// Drops an expired "Copied", reporting whether the card changed.
-    fn expire(&mut self, now: Instant) -> bool {
-        if self.copied_until.is_some_and(|until| now >= until) {
-            self.copied_until = None;
-            true
-        } else {
-            false
-        }
-    }
-}
-
-fn delete_shown(store: &mut Store, state: &mut DockState) -> bool {
-    let deleted = store.delete_at(state.shown);
-    if deleted {
-        state.reset(store.notes.len());
-    }
-    deleted
 }
 
 // --- Ages -------------------------------------------------------------------
@@ -1142,11 +986,10 @@ mod tests {
         store.notes.iter().map(|note| note.text.as_str()).collect()
     }
 
-    fn ui<'a>(store: &'a Store, confirm: &'a Confirm, state: &'a DockState) -> Ui<'a> {
+    fn ui<'a>(store: &'a Store, confirm: &'a Confirm) -> Ui<'a> {
         Ui {
             store,
             confirm,
-            state,
             now: Instant::now(),
             unix: 1_000,
         }
@@ -1290,51 +1133,6 @@ mod tests {
     }
 
     #[test]
-    fn wheel_moves_through_the_notes_and_stops_at_both_ends() {
-        let mut state = DockState::default();
-        assert!(!state.wheel(-1, 0));
-        assert_eq!(state.shown, 0);
-
-        assert!(state.wheel(-1, 5));
-        assert_eq!(state.shown, 1);
-        assert!(state.wheel(-3, 5));
-        assert_eq!(state.shown, 4);
-        assert!(!state.wheel(-1, 5));
-        assert_eq!(state.shown, 4);
-        assert!(state.wheel(2, 5));
-        assert_eq!(state.shown, 2);
-        assert!(state.wheel(10, 5));
-        assert_eq!(state.shown, 0);
-        assert!(!state.wheel(1, 5));
-        assert_eq!(state.shown, 0);
-
-        // A shorter list pulls the selection back in.
-        state.wheel(-1, 5);
-        state.reset(1);
-        assert_eq!(state.shown, 0);
-    }
-
-    #[test]
-    fn copy_feedback_lasts_one_and_a_half_seconds() {
-        let start = Instant::now();
-        let mut state = DockState::default();
-        assert!(!state.copied(start));
-        state.mark_copied(start);
-        assert!(state.copied(start));
-        assert!(state.copied(start + Duration::from_millis(1_499)));
-        assert!(!state.copied(start + COPY_FEEDBACK));
-        assert_eq!(state.deadline(), Some(start + COPY_FEEDBACK));
-        assert!(!state.expire(start + Duration::from_millis(1_499)));
-        assert!(state.expire(start + COPY_FEEDBACK));
-        assert!(state.deadline().is_none());
-
-        // Moving to another note drops the stale feedback immediately.
-        state.mark_copied(start);
-        assert!(state.wheel(-1, 3));
-        assert!(!state.copied(start));
-    }
-
-    #[test]
     fn ages_read_naturally_and_refresh_at_their_boundaries() {
         let now = 1_700_000_000;
         assert_eq!(age_text(now, now), "just now");
@@ -1444,106 +1242,146 @@ mod tests {
     }
 
     #[test]
-    fn dock_card_hover_menu_and_tile_follow_the_shown_note() {
-        let temp = TempDir::new();
-        let mut store = Store::load(Some(temp.path()));
-        let confirm = Confirm::default();
-        let mut state = DockState::default();
+    fn the_dock_is_one_button_that_opens_the_launcher() {
+        let mut store = Store::load(None);
+        store.add("one", 1);
+        store.add("two", 2);
+        let view = dock_view(&ui(&store, &Confirm::default())).unwrap();
+        assert_eq!(view.tooltip.as_str(), "Quick Notes");
+        assert!(view.card.is_none());
+        assert_eq!(view.parts(), 1);
+        let buttons = view.buttons();
+        assert_eq!(buttons.len(), 1);
+        assert_eq!(buttons[0].icon, Icon::Custom(NOTE_ICON));
+        assert_eq!(buttons[0].action, Some(Action::OpenLauncher));
+        assert!(buttons[0].scroll.is_none());
+        assert_eq!(buttons[0].badge, Some(Badge::Count(2)));
+    }
 
-        let empty = dock_view(&ui(&store, &confirm, &state)).unwrap();
-        let card = empty.card.as_ref().unwrap();
-        assert_eq!(card.title.as_str(), "No notes");
-        assert_eq!(
-            card.subtitle.as_ref().unwrap().as_str(),
-            "Type note \u{2026} in the launcher"
-        );
-        assert!(card.action.is_none());
-        assert!(card.scroll.is_none());
-        assert!(empty.menu.iter().all(|item| match item {
+    #[test]
+    fn an_empty_dock_has_no_badge_and_an_empty_hover() {
+        let store = Store::load(None);
+        let view = dock_view(&ui(&store, &Confirm::default())).unwrap();
+        assert_eq!(view.buttons().len(), 1);
+        assert_eq!(view.buttons()[0].badge, None);
+        assert!(view.menu.iter().all(|item| match item {
             MenuItem::Item { disabled, .. } => *disabled,
             MenuItem::Separator => true,
         }));
-        let rows: Vec<_> = empty.hover.as_ref().unwrap().rows().collect();
+        let rows: Vec<_> = view.hover.as_ref().unwrap().rows().collect();
+        assert_eq!(rows.len(), 2);
         assert!(matches!(rows[0], HoverRow::Line { text } if text.as_str() == "No notes yet"));
-        assert!(matches!(tile(&store).unwrap().state, TileState::Off));
-        assert!(tile(&store).unwrap().action.is_none());
+        assert!(matches!(rows[1], HoverRow::Line { text } if text.as_str() == "Click to add one"));
+    }
 
-        store.add("remember this", 950);
-        store.add("and this", 990);
-        state.wheel(-1, store.notes.len());
-        let view = dock_view(&ui(&store, &confirm, &state)).unwrap();
-        let card = view.card.as_ref().unwrap();
-        assert_eq!(card.title.as_str(), "remember this");
-        assert_eq!(card.subtitle.as_ref().unwrap().as_str(), "just now");
-        assert_eq!(card.action, Some(Action::Plugin(COPY_SHOWN)));
-        assert_eq!(card.scroll, Some(SCROLL_NOTES));
-        // The list starts at the shown note; the newer one is counted.
+    #[test]
+    fn hover_lists_the_newest_notes_first_with_their_ages() {
+        let temp = TempDir::new();
+        let mut store = Store::load(Some(temp.path()));
+        // One more note than the list shows, a minute apart, oldest first.
+        for index in 0..=HOVER_NOTES {
+            let age = (HOVER_NOTES - index) as u64 * 60;
+            store.add(&format!("note {index}"), 1_000 - age);
+        }
+        let view = dock_view(&ui(&store, &Confirm::default())).unwrap();
+        let rows: Vec<_> = view.hover.as_ref().unwrap().rows().collect();
+        assert_eq!(rows.len(), HOVER_NOTES + 1);
+        let newest = format!("note {HOVER_NOTES}");
+        assert!(matches!(
+            rows[0],
+            HoverRow::Text { label, value }
+                if label.as_str() == newest.as_str() && value.as_str() == "just now"
+        ));
+        assert!(matches!(
+            rows[1],
+            HoverRow::Text { label, value }
+                if label.as_str() == "note 6" && value.as_str() == "1 min ago"
+        ));
+        // The list stops at the row limit and counts the rest.
+        assert!(matches!(
+            rows[HOVER_NOTES - 1],
+            HoverRow::Text { label, value }
+                if label.as_str() == "note 1" && value.as_str() == "6 min ago"
+        ));
+        assert!(matches!(
+            rows[HOVER_NOTES],
+            HoverRow::Line { text } if text.as_str() == "1 more"
+        ));
+    }
+
+    #[test]
+    fn hover_marks_notes_without_a_time_with_an_em_dash() {
+        let temp = TempDir::new();
+        fs::write(temp.path().join(DATA_FILE), "older note\n").unwrap();
+        let store = Store::load(Some(temp.path()));
+        let view = dock_view(&ui(&store, &Confirm::default())).unwrap();
         let rows: Vec<_> = view.hover.as_ref().unwrap().rows().collect();
         assert!(matches!(
             rows[0],
             HoverRow::Text { label, value }
-                if label.as_str() == "remember this" && value.as_str() == "just now"
+                if label.as_str() == "older note" && value.as_str() == "\u{2014}"
         ));
-        assert!(matches!(rows[1], HoverRow::Line { text } if text.as_str() == "1 more"));
-        assert_eq!(rows.len(), 2);
-        let menu: Vec<_> = view.menu.iter().collect();
-        assert!(matches!(
-            menu[0],
-            MenuItem::Item { label, disabled: false, .. } if label.as_str() == "Copy"
-        ));
-        assert!(matches!(
-            menu[1],
-            MenuItem::Item { label, disabled: false, .. } if label.as_str() == "Delete this note"
-        ));
-        assert!(matches!(menu[2], MenuItem::Separator));
-        assert!(matches!(
-            menu[3],
-            MenuItem::Item { label, disabled: false, .. } if label.as_str() == "Clear all"
-        ));
-
-        let mut confirm = Confirm::default();
-        confirm.click(Instant::now());
-        let view = dock_view(&ui(&store, &confirm, &state)).unwrap();
-        let menu: Vec<_> = view.menu.iter().collect();
-        assert!(matches!(
-            menu[3],
-            MenuItem::Item { label, .. } if label.as_str() == "Confirm clear all"
-        ));
-
-        let tile = tile(&store).unwrap();
-        assert!(matches!(tile.state, TileState::Value(text) if text.as_str() == "and this"));
-        assert_eq!(tile.action, Some(TILE_COPY));
     }
 
     #[test]
-    fn the_shown_note_is_the_one_the_menu_deletes() {
+    fn menu_actions_act_on_the_latest_note() {
         let mut store = Store::load(None);
         store.add("first", 1);
         store.add("second", 2);
-        store.add("third", 3);
-        let mut state = DockState::default();
-        assert!(state.wheel(-1, store.notes.len()));
-        assert_eq!(store.notes[state.shown].text, "second");
+        let mut confirm = Confirm::default();
+        let now = Instant::now();
+        let view = dock_view(&ui(&store, &confirm)).unwrap();
+        let actions: Vec<_> = view.menu.iter().filter_map(MenuItem::action).collect();
+        assert_eq!(
+            actions,
+            [
+                Action::Plugin(COPY_LATEST),
+                Action::Plugin(DELETE_LATEST),
+                Action::Plugin(CLEAR_ALL),
+            ]
+        );
 
-        assert!(delete_shown(&mut store, &mut state));
-        assert_eq!(texts(&store), ["third", "first"]);
-        assert_eq!(state.shown, 1);
-        assert_eq!(store.notes[state.shown].text, "first");
+        // Delete latest removes the newest note, never an older one.
+        assert_eq!(
+            menu_click(DELETE_LATEST, &mut store, &mut confirm, now),
+            (true, true)
+        );
+        assert_eq!(texts(&store), ["first"]);
 
-        assert!(delete_shown(&mut store, &mut state));
-        assert_eq!(texts(&store), ["third"]);
-        assert_eq!(state.shown, 0);
-
-        assert!(delete_shown(&mut store, &mut state));
+        // Clear all still takes a second click inside the window.
+        assert_eq!(
+            menu_click(CLEAR_ALL, &mut store, &mut confirm, now),
+            (true, false)
+        );
+        assert_eq!(
+            menu_click(CLEAR_ALL, &mut store, &mut confirm, now),
+            (true, true)
+        );
         assert!(store.notes.is_empty());
-        assert!(!delete_shown(&mut store, &mut state));
+        assert_eq!(
+            menu_click(CLEAR_ALL, &mut store, &mut confirm, now),
+            (true, false)
+        );
+    }
+
+    #[test]
+    fn the_tile_shows_the_latest_note() {
+        let mut store = Store::load(None);
+        assert!(matches!(tile(&store).unwrap().state, TileState::Off));
+        assert!(tile(&store).unwrap().action.is_none());
+
+        store.add("older", 1);
+        store.add("newest", 2);
+        let tile = tile(&store).unwrap();
+        assert!(matches!(tile.state, TileState::Value(text) if text.as_str() == "newest"));
+        assert_eq!(tile.action, Some(TILE_COPY));
     }
 
     #[test]
     fn memory_only_storage_says_so() {
         let mut store = Store::load(None);
         store.add("only here", 1);
-        let view = dock_view(&ui(&store, &Confirm::default(), &DockState::default())).unwrap();
+        let view = dock_view(&ui(&store, &Confirm::default())).unwrap();
         let rows: Vec<_> = view.hover.as_ref().unwrap().rows().collect();
         assert!(matches!(
             rows.last(),
