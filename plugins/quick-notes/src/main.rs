@@ -1113,18 +1113,38 @@ fn wide(path: &Path) -> Vec<u16> {
 // --- Icons ------------------------------------------------------------------
 
 fn note_icon() -> Result<IconImage, api::Error> {
-    const SIDE: usize = 16;
+    // Drawn on a 16-unit grid at the largest size the host takes, with 4x4
+    // samples a pixel, so it stays sharp when the host scales it down.
+    const SIDE: usize = api::MAX_ICON_SIDE;
+    const SAMPLES: usize = 4;
+    let inside = |x: f32, y: f32| {
+        // A page with softly rounded corners.
+        let (left, top, right, bottom, radius) = (3.0, 2.0, 13.0, 14.0, 1.25);
+        let cx = x.clamp(left + radius, right - radius);
+        let cy = y.clamp(top + radius, bottom - radius);
+        let page = (left..right).contains(&x)
+            && (top..bottom).contains(&y)
+            && (x - cx).powi(2) + (y - cy).powi(2) <= radius * radius;
+        // A folded bottom-right corner.
+        let fold = x + y > 22.5;
+        // Two quiet ruled lines cut out of the page.
+        let rule =
+            (5.0..11.0).contains(&x) && ((6.0..7.0).contains(&y) || (9.0..10.0).contains(&y));
+        page && !fold && !rule
+    };
     let mut mask = [0u8; SIDE * SIDE];
+    let unit = 16.0 / SIDE as f32;
     for y in 0..SIDE {
         for x in 0..SIDE {
-            let body = (3..=12).contains(&x) && (2..=12).contains(&y);
-            // A folded bottom-right corner.
-            let fold = x + y > 22;
-            // Two quiet ruled lines cut out of the page.
-            let rule = (y == 6 || y == 9) && (5..=10).contains(&x);
-            if body && !fold && !rule {
-                mask[y * SIDE + x] = 255;
+            let mut hits = 0;
+            for sy in 0..SAMPLES {
+                for sx in 0..SAMPLES {
+                    let px = (x as f32 + (sx as f32 + 0.5) / SAMPLES as f32) * unit;
+                    let py = (y as f32 + (sy as f32 + 0.5) / SAMPLES as f32) * unit;
+                    hits += usize::from(inside(px, py));
+                }
             }
+            mask[y * SIDE + x] = (hits * 255 / (SAMPLES * SAMPLES)) as u8;
         }
     }
     IconImage::new(SIDE, IconFormat::Mask, &mask)
@@ -1705,7 +1725,9 @@ mod tests {
     #[test]
     fn icons_are_square_masks() {
         let icon = note_icon().unwrap();
-        assert_eq!(icon.side(), 16);
+        // The largest size, with soft edges, so the host only ever scales down.
+        assert_eq!(icon.side(), api::MAX_ICON_SIDE);
+        assert!(icon.pixels().iter().any(|&alpha| alpha > 0 && alpha < 255));
         assert_eq!(icon.format(), IconFormat::Mask);
     }
 

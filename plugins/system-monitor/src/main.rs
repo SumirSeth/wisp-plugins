@@ -674,31 +674,45 @@ fn memory_in_use_text(used: u64, total: u64) -> Buffer<40> {
     line
 }
 
-/// A simple heartbeat line: a flat trace with one pulse.
+/// A simple heartbeat line: a flat trace with one pulse, drawn on a 16-unit
+/// grid at the largest size the host takes, with 4x4 samples a pixel.
 fn pulse_icon() -> Result<IconImage, api::Error> {
-    const SIDE: usize = 16;
-    const TRACE: &[(usize, usize)] = &[
-        (1, 8),
-        (2, 8),
-        (3, 8),
-        (4, 8),
-        (5, 8),
-        (6, 5),
-        (7, 11),
-        (8, 3),
-        (9, 12),
-        (10, 7),
-        (11, 8),
-        (12, 8),
-        (13, 8),
-        (14, 8),
+    const SIDE: usize = api::MAX_ICON_SIDE;
+    const SAMPLES: usize = 4;
+    const TRACE: &[(f32, f32)] = &[
+        (1.0, 9.0),
+        (5.5, 9.0),
+        (6.5, 6.0),
+        (7.5, 12.0),
+        (8.5, 4.0),
+        (9.5, 13.0),
+        (10.5, 8.0),
+        (11.5, 9.0),
+        (15.0, 9.0),
     ];
+    const HALF_WIDTH: f32 = 0.9;
+    let near = |x: f32, y: f32| {
+        TRACE.windows(2).any(|pair| {
+            let ((ax, ay), (bx, by)) = (pair[0], pair[1]);
+            let (dx, dy) = (bx - ax, by - ay);
+            let t = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+            let (nx, ny) = (ax + t * dx - x, ay + t * dy - y);
+            nx * nx + ny * ny <= HALF_WIDTH * HALF_WIDTH
+        })
+    };
     let mut mask = [0u8; SIDE * SIDE];
-    for &(x, y) in TRACE {
-        for dy in 0..2 {
-            if y + dy < SIDE {
-                mask[(y + dy) * SIDE + x] = 255;
+    let unit = 16.0 / SIDE as f32;
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            let mut hits = 0;
+            for sy in 0..SAMPLES {
+                for sx in 0..SAMPLES {
+                    let px = (x as f32 + (sx as f32 + 0.5) / SAMPLES as f32) * unit;
+                    let py = (y as f32 + (sy as f32 + 0.5) / SAMPLES as f32) * unit;
+                    hits += usize::from(near(px, py));
+                }
             }
+            mask[y * SIDE + x] = (hits * 255 / (SAMPLES * SAMPLES)) as u8;
         }
     }
     IconImage::new(SIDE, IconFormat::Mask, &mask)
