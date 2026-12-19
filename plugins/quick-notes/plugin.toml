@@ -1,0 +1,19 @@
+id = "notes@wisp"
+version = "0.1.0"
+api = "0.1"
+name = "Quick Notes"
+description = "Capture a thought without leaving what you're doing."
+extension = "dock-section"
+executable = "wisp-notes.exe"
+
+[[section]]
+id = "main"
+name = "Quick Notes"
+
+[[tile]]
+id = "latest"
+name = "Latest note"
+
+[launcher]
+name = "Quick Notes"
+keyword = "note"

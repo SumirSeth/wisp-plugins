@@ -181,7 +181,7 @@ dependencies = [
 
 [[package]]
 name = "wisp-notes"
-version = "0.1.2"
+version = "0.1.0"
 dependencies = [
  "windows",
  "wisp-plugin-api",
