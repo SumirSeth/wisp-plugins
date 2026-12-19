@@ -1,8 +1,8 @@
 id = "notes@wisp"
-version = "0.3.0"
+version = "0.4.0"
 api = "0.1"
 name = "Quick Notes"
-description = "Capture a thought without leaving what you're doing."
+description = "Capture a thought without leaving what you are doing."
 icon = "icon.png"
 extension = "dock-section"
 executable = "wisp-notes.exe"
@@ -18,3 +18,22 @@ name = "Latest note"
 [launcher]
 name = "Quick Notes"
 keyword = "note"
+
+[[setting]]
+key = "dock"
+label = "Dock"
+type = "choice"
+default = "icon"
+choices = [{ value = "icon", label = "Icon" }, { value = "note", label = "Latest note" }]
+
+[[setting]]
+key = "badge"
+label = "Count badge"
+type = "toggle"
+default = true
+
+[[setting]]
+key = "ages"
+label = "Ages in hover"
+type = "toggle"
+default = true

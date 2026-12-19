@@ -21,6 +21,12 @@ notes.
 
 Without notes the hover card reads "No notes yet" and "Click to add one".
 
+## Settings
+
+- **Dock**: Icon shows the note button. Latest note shows the newest note as a card with its age; with no notes it reads "No notes" and "Click to add one".
+- **Count badge**: shows the number of notes on the button. It applies to Icon only.
+- **Ages in hover**: lists each note with its age. Turn it off to see the note text alone.
+
 Notes are limited to 500 entries of 256 bytes each and live in `notes.txt` in
 the plugin's data folder (`plugin-data/notes@wisp` next to Wisp's `config.toml`).
 Each line is `created<TAB>note`, where `created` is a Unix time in seconds.

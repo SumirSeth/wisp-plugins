@@ -24,7 +24,7 @@ use windows::Win32::{
 };
 use wisp_plugin_api::{
     self as api, Action, Button, Buttons, DockView, Graph, HoverCard, HoverRow, Icon, IconFormat,
-    IconImage, Menu, MenuItem, Message, Section, Text,
+    IconImage, Menu, MenuItem, Message, Section, SettingValue, Text,
     lifecycle::{Plugin, PluginEvent},
 };
 
@@ -32,11 +32,101 @@ const ID: &str = "system-monitor@wisp";
 /// The registered pulse glyph, the fallback when the graph cannot draw.
 const PULSE_ICON: u16 = 1;
 
-/// How often the counters are read once running.
-const SAMPLE: Duration = Duration::from_secs(2);
-/// Samples kept for each sparkline: about 96 seconds.
+/// CPU stays above the alert line this long before the one alert.
+const ALERT_SUSTAIN: Duration = Duration::from_secs(30);
+/// Samples kept for each sparkline: 48, so the window is 48 intervals.
 const HISTORY: usize = api::MAX_GRAPH_SAMPLES;
 const GIB: u64 = 1 << 30;
+
+/// What the dock shows: the chip, the number, or both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DockMode {
+    Graph,
+    Both,
+    Number,
+}
+
+/// What the chip and number report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    Cpu,
+    Memory,
+}
+
+/// User settings, applied as snapshots from Wisp.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Options {
+    dock: DockMode,
+    source: Source,
+    interval: Duration,
+    /// CPU percentage that starts the alert, if any.
+    alert: Option<u8>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            dock: DockMode::Graph,
+            source: Source::Cpu,
+            interval: Duration::from_secs(2),
+            alert: None,
+        }
+    }
+}
+
+/// What a settings snapshot changed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Changed {
+    view: bool,
+    interval: bool,
+    alert: bool,
+}
+
+impl Options {
+    /// Applies a full snapshot and reports what it changed.
+    fn apply(&mut self, settings: &api::Settings) -> Changed {
+        let before = *self;
+        for (key, value) in settings.iter() {
+            match (key, value) {
+                ("dock", SettingValue::Text(choice)) => {
+                    self.dock = match choice.as_str() {
+                        "both" => DockMode::Both,
+                        "number" => DockMode::Number,
+                        _ => DockMode::Graph,
+                    };
+                }
+                ("source", SettingValue::Text(choice)) => {
+                    self.source = if choice.as_str() == "memory" {
+                        Source::Memory
+                    } else {
+                        Source::Cpu
+                    };
+                }
+                ("interval", SettingValue::Text(choice)) => {
+                    self.interval = match choice.as_str() {
+                        "1" => Duration::from_secs(1),
+                        "5" => Duration::from_secs(5),
+                        _ => Duration::from_secs(2),
+                    };
+                }
+                ("alert", SettingValue::Text(choice)) => {
+                    self.alert = match choice.as_str() {
+                        "80" => Some(80),
+                        "90" => Some(90),
+                        "95" => Some(95),
+                        _ => None,
+                    };
+                }
+                _ => {}
+            }
+        }
+        Changed {
+            view: *self != before,
+            interval: self.interval != before.interval,
+            alert: self.alert != before.alert,
+        }
+    }
+}
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -127,17 +217,37 @@ fn serve(
 ) -> Result<(), Failure> {
     let mut app = App::default();
     let mut shown = Shown::default();
+    let mut attention = false;
 
     // Prime the CPU counters so the first sample covers a full interval
     // instead of reporting an empty delta as 0%.
     let _ = sampler.sample();
-    let mut next_sample = now() + SAMPLE;
+    let mut next_sample = now() + app.options.interval;
 
     loop {
         let current = now();
         if current >= next_sample {
-            app.update(sampler.sample());
-            next_sample = current + SAMPLE;
+            let notice = app.update(sampler.sample(), current);
+            next_sample = current + app.options.interval;
+            if let Some(cpu) = notice {
+                write_message(
+                    &connection.notify(
+                        Text::new("System Monitor")?,
+                        Text::new(alert_body(cpu, app.options.alert).as_str())?,
+                        None,
+                    )?,
+                    &mut pipe,
+                )?;
+                if let Some(message) = connection.attention(true)? {
+                    write_message(&message, &mut pipe)?;
+                }
+                attention = true;
+            } else if attention && !app.alert.active() {
+                if let Some(message) = connection.attention(false)? {
+                    write_message(&message, &mut pipe)?;
+                }
+                attention = false;
+            }
             publish(&app, connection, &mut pipe, &mut shown)?;
         }
 
@@ -146,7 +256,22 @@ fn serve(
             Ok(message) => {
                 let time = tick();
                 let event = connection.received(time, time.saturating_add(2_000), ID, message)?;
-                handle(event, connection, &tick, &mut pipe)?;
+                let changed = handle(&mut app, event, connection, &tick, &mut pipe)?;
+                if changed.interval {
+                    next_sample = now() + app.options.interval;
+                }
+                if changed.alert {
+                    app.alert.reset();
+                    if attention {
+                        if let Some(message) = connection.attention(false)? {
+                            write_message(&message, &mut pipe)?;
+                        }
+                        attention = false;
+                    }
+                }
+                if changed.view {
+                    publish(&app, connection, &mut pipe, &mut shown)?;
+                }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
@@ -155,11 +280,13 @@ fn serve(
 }
 
 fn handle(
+    app: &mut App,
     event: PluginEvent,
     connection: &mut Plugin,
     tick: &impl Fn() -> u64,
     mut pipe: impl io::Write,
-) -> Result<(), Failure> {
+) -> Result<Changed, Failure> {
+    let mut changed = Changed::default();
     match event {
         PluginEvent::Activate { id, .. }
         | PluginEvent::Scroll { id, .. }
@@ -182,10 +309,27 @@ fn handle(
                 &mut pipe,
             )?;
         }
-        PluginEvent::Settings(_) | PluginEvent::Environment(_) => {}
+        PluginEvent::Settings(settings) => changed = app.options.apply(&settings),
+        PluginEvent::Environment(_) => {}
         PluginEvent::Initialize(_) => return Err("Unexpected Wisp plugin handshake".into()),
     }
-    Ok(())
+    Ok(changed)
+}
+
+fn alert_body(cpu: u8, threshold: Option<u8>) -> Buffer<160> {
+    let seconds = ALERT_SUSTAIN.as_secs();
+    let mut line = Buffer::new();
+    let _ = match threshold {
+        Some(threshold) => write!(
+            line,
+            "CPU has been above {threshold}% for {seconds} seconds (now {cpu}%)."
+        ),
+        None => write!(
+            line,
+            "CPU has been busy for {seconds} seconds (now {cpu}%)."
+        ),
+    };
+    line
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -276,6 +420,7 @@ fn percent(part: u64, whole: u64) -> u8 {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct History {
     cpu: [u8; HISTORY],
+    memory: [u8; HISTORY],
     len: usize,
     next: usize,
 }
@@ -284,6 +429,7 @@ impl Default for History {
     fn default() -> Self {
         Self {
             cpu: [0; HISTORY],
+            memory: [0; HISTORY],
             len: 0,
             next: 0,
         }
@@ -291,24 +437,37 @@ impl Default for History {
 }
 
 impl History {
-    fn push(&mut self, cpu: u8) {
+    fn push(&mut self, cpu: u8, memory: u8) {
         self.cpu[self.next] = cpu.min(100);
+        self.memory[self.next] = memory.min(100);
         self.next = (self.next + 1) % HISTORY;
         self.len = (self.len + 1).min(HISTORY);
     }
 
-    /// The CPU history scaled to its recent peak, so an idle machine still
-    /// shows its shape while the floor keeps a near-idle line low and calm.
-    fn cpu_graph(&self) -> Result<Graph, api::Error> {
-        graph(&self.cpu, self.len, self.next)
+    fn graph(&self, source: Source) -> Result<Graph, api::Error> {
+        match source {
+            Source::Cpu => graph(&self.cpu, self.len, self.next, true),
+            Source::Memory => graph(&self.memory, self.len, self.next, false),
+        }
     }
 }
 
-/// Copies a ring's samples oldest first into a graph, scaled so the peak,
-/// or [`GRAPH_FLOOR`] if higher, reaches the top.
-fn graph(samples: &[u8; HISTORY], len: usize, next: usize) -> Result<Graph, api::Error> {
+/// Copies a ring's samples oldest first into a graph. CPU scales to the recent
+/// peak, or [`GRAPH_FLOOR`] if higher, so an idle machine still shows its
+/// shape. Memory is steady, so it keeps the true 0..100 scale.
+fn graph(
+    samples: &[u8; HISTORY],
+    len: usize,
+    next: usize,
+    scale_to_peak: bool,
+) -> Result<Graph, api::Error> {
     let slots = (0..len).map(|index| samples[(next + HISTORY - len + index) % HISTORY]);
-    let ceiling = u16::from(slots.clone().max().unwrap_or(0).max(GRAPH_FLOOR));
+    let ceiling = if scale_to_peak {
+        u16::from(slots.clone().max().unwrap_or(0).max(GRAPH_FLOOR))
+    } else {
+        100
+    }
+    .max(1);
     let mut graph = Graph::default();
     for sample in slots {
         graph.push(((u16::from(sample) * 100 + ceiling / 2) / ceiling).min(100) as u8)?;
@@ -319,16 +478,67 @@ fn graph(samples: &[u8; HISTORY], len: usize, next: usize) -> Result<Graph, api:
 /// The lowest peak a graph is scaled to, in percent.
 const GRAPH_FLOOR: u8 = 20;
 
+/// The one-alert-per-crossing state machine. It fires once after the CPU has
+/// stayed at or above the line for [`ALERT_SUSTAIN`], and re-arms only after
+/// the CPU drops below the line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Alert {
+    above_since: Option<Instant>,
+    fired: bool,
+}
+
+impl Alert {
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Returns true on the tick that fires the alert.
+    fn update(&mut self, cpu: u8, threshold: Option<u8>, now: Instant) -> bool {
+        let Some(threshold) = threshold else {
+            self.reset();
+            return false;
+        };
+        if cpu < threshold {
+            self.reset();
+            return false;
+        }
+        let since = *self.above_since.get_or_insert(now);
+        if self.fired || now.saturating_duration_since(since) < ALERT_SUSTAIN {
+            return false;
+        }
+        self.fired = true;
+        true
+    }
+
+    fn active(&self) -> bool {
+        self.fired
+    }
+}
+
 #[derive(Default)]
 struct App {
+    options: Options,
     sample: Sample,
     history: History,
+    alert: Alert,
 }
 
 impl App {
-    fn update(&mut self, sample: Sample) {
+    /// Stores a sample. Returns the CPU value when the alert just fired.
+    fn update(&mut self, sample: Sample, now: Instant) -> Option<u8> {
         self.sample = sample;
-        self.history.push(sample.cpu);
+        self.history.push(sample.cpu, sample.memory);
+        self.alert
+            .update(sample.cpu, self.options.alert, now)
+            .then_some(sample.cpu)
+    }
+
+    /// The value the chip and number show.
+    fn value(&self) -> u8 {
+        match self.options.source {
+            Source::Cpu => self.sample.cpu,
+            Source::Memory => self.sample.memory,
+        }
     }
 
     fn hover(&self) -> Result<HoverCard, api::Error> {
@@ -336,7 +546,7 @@ impl App {
         card.push(HoverRow::Graph {
             label: Text::new("CPU")?,
             value: Text::new(percent_text(self.sample.cpu).as_str())?,
-            graph: self.history.cpu_graph()?,
+            graph: self.history.graph(Source::Cpu)?,
         })?;
         // Memory barely moves, so a bar says more than a flat graph.
         let mut memory = Buffer::<48>::new();
@@ -355,13 +565,24 @@ impl App {
 
     fn dock(&self) -> Result<DockView, api::Error> {
         let mut buttons = Buttons::default();
-        buttons.push(Button {
-            icon: Icon::Custom(PULSE_ICON),
-            action: Some(Action::OpenApp(0)),
-            scroll: None,
-            badge: None,
-            graph: Some(self.history.cpu_graph()?),
-        })?;
+        if self.options.dock != DockMode::Number {
+            buttons.push(Button {
+                icon: Icon::Custom(PULSE_ICON),
+                action: Some(Action::OpenApp(0)),
+                scroll: None,
+                badge: None,
+                graph: Some(self.history.graph(self.options.source)?),
+            })?;
+        }
+        if self.options.dock != DockMode::Graph {
+            buttons.push(Button {
+                icon: Icon::Label(Text::new(percent_text(self.value()).as_str())?),
+                action: Some(Action::OpenApp(0)),
+                scroll: None,
+                badge: None,
+                graph: None,
+            })?;
+        }
         let mut menu = Menu::default();
         menu.push(MenuItem::new(
             Text::new("Open Task Manager")?,
@@ -543,11 +764,11 @@ mod tests {
     fn history_keeps_the_newest_samples_oldest_first() {
         let mut history = History::default();
         for value in 0..60u8 {
-            history.push(value);
+            history.push(value, value);
         }
         assert_eq!(history.len, HISTORY);
         // 12..=59 remain, scaled so the peak of 59 reaches the top.
-        let cpu = history.cpu_graph().unwrap();
+        let cpu = history.graph(Source::Cpu).unwrap();
         assert_eq!(cpu.samples().len(), HISTORY);
         assert_eq!(cpu.samples()[0], 20);
         assert_eq!(cpu.samples()[HISTORY - 1], 100);
@@ -556,28 +777,31 @@ mod tests {
     #[test]
     fn a_near_idle_graph_stays_low_under_the_floor() {
         let mut history = History::default();
-        history.push(2);
-        history.push(4);
-        assert_eq!(history.cpu_graph().unwrap().samples(), [10, 20]);
+        history.push(2, 2);
+        history.push(4, 4);
+        assert_eq!(history.graph(Source::Cpu).unwrap().samples(), [10, 20]);
     }
 
     #[test]
     fn history_starts_short_and_caps_samples() {
         let mut history = History::default();
-        history.push(101);
+        history.push(101, 101);
         assert_eq!(history.len, 1);
-        assert_eq!(history.cpu_graph().unwrap().samples(), [100]);
+        assert_eq!(history.graph(Source::Cpu).unwrap().samples(), [100]);
         for _ in 0..HISTORY * 2 {
-            history.push(50);
+            history.push(50, 50);
         }
         assert_eq!(history.len, HISTORY);
-        assert_eq!(history.cpu_graph().unwrap().samples(), [100; HISTORY]);
+        assert_eq!(
+            history.graph(Source::Cpu).unwrap().samples(),
+            [100; HISTORY]
+        );
     }
 
     #[test]
     fn the_dock_is_one_graph_button_that_opens_task_manager() {
         let mut app = App::default();
-        app.update(sample(23, 61));
+        app.update(sample(23, 61), Instant::now());
         let view = app.dock().unwrap();
         assert_eq!(view.tooltip.as_str(), "System");
         let buttons = view.buttons();
@@ -595,7 +819,7 @@ mod tests {
     fn the_hover_card_shows_a_cpu_graph_and_a_memory_bar() {
         let mut app = App::default();
         for value in [10, 20, 23] {
-            app.update(sample(value, 61));
+            app.update(sample(value, 61), Instant::now());
         }
         let card = app.hover().unwrap();
         assert_eq!(card.title.as_str(), "System");
@@ -612,7 +836,7 @@ mod tests {
     fn publish_only_writes_when_the_view_changes() {
         let mut plugin = connect();
         let mut app = App::default();
-        app.update(sample(23, 61));
+        app.update(sample(23, 61), Instant::now());
         let mut shown = Shown::default();
         let mut frames = Vec::new();
 
@@ -623,8 +847,168 @@ mod tests {
         publish(&app, &mut plugin, &mut frames, &mut shown).unwrap();
         assert!(frames.is_empty());
 
-        app.update(sample(24, 61));
+        app.update(sample(24, 61), Instant::now());
         publish(&app, &mut plugin, &mut frames, &mut shown).unwrap();
         assert!(!frames.is_empty());
+    }
+
+    fn settings(entries: &[(&str, SettingValue)]) -> api::Settings {
+        let mut settings = api::Settings::default();
+        for (key, value) in entries {
+            settings.push(key, value.clone()).unwrap();
+        }
+        settings
+    }
+
+    #[test]
+    fn dock_setting_picks_the_chip_the_number_or_both() {
+        let mut app = App::default();
+        app.update(sample(7, 8), Instant::now());
+
+        // The default is the chip alone.
+        let view = app.dock().unwrap();
+        assert_eq!(view.buttons().len(), 1);
+        assert_eq!(view.buttons()[0].icon, Icon::Custom(PULSE_ICON));
+
+        let changed = app
+            .options
+            .apply(&settings(&[("dock", SettingValue::text("both").unwrap())]));
+        assert!(changed.view);
+        let view = app.dock().unwrap();
+        assert_eq!(view.buttons().len(), 2);
+        assert_eq!(view.buttons()[0].graph.as_ref().unwrap().samples(), [35]);
+        assert_eq!(
+            view.buttons()[1].icon,
+            Icon::Label(Text::new("7%").unwrap())
+        );
+        assert_eq!(view.buttons()[1].action, Some(Action::OpenApp(0)));
+        assert!(view.buttons()[1].graph.is_none());
+
+        app.options.apply(&settings(&[(
+            "dock",
+            SettingValue::text("number").unwrap(),
+        )]));
+        let view = app.dock().unwrap();
+        assert_eq!(view.buttons().len(), 1);
+        assert_eq!(
+            view.buttons()[0].icon,
+            Icon::Label(Text::new("7%").unwrap())
+        );
+        assert!(view.buttons()[0].graph.is_none());
+    }
+
+    #[test]
+    fn source_setting_picks_what_the_chip_and_number_show() {
+        let mut app = App::default();
+        app.update(sample(25, 60), Instant::now());
+
+        let changed = app.options.apply(&settings(&[(
+            "source",
+            SettingValue::text("memory").unwrap(),
+        )]));
+        assert!(changed.view);
+        let view = app.dock().unwrap();
+        // Memory keeps the true scale, so one 60% sample stays at 60.
+        assert_eq!(view.buttons()[0].graph.as_ref().unwrap().samples(), [60]);
+
+        app.options.apply(&settings(&[(
+            "dock",
+            SettingValue::text("number").unwrap(),
+        )]));
+        let view = app.dock().unwrap();
+        assert_eq!(
+            view.buttons()[0].icon,
+            Icon::Label(Text::new("60%").unwrap())
+        );
+    }
+
+    #[test]
+    fn the_memory_graph_keeps_the_true_scale_while_cpu_scales_to_its_peak() {
+        let mut history = History::default();
+        history.push(40, 50);
+        assert_eq!(history.graph(Source::Cpu).unwrap().samples(), [100]);
+        assert_eq!(history.graph(Source::Memory).unwrap().samples(), [50]);
+    }
+
+    #[test]
+    fn interval_setting_changes_the_sample_period() {
+        let mut options = Options::default();
+        assert_eq!(options.interval, Duration::from_secs(2));
+        let changed = options.apply(&settings(&[("interval", SettingValue::text("5").unwrap())]));
+        assert!(changed.interval);
+        assert_eq!(options.interval, Duration::from_secs(5));
+        // The same value again changes nothing.
+        let changed = options.apply(&settings(&[("interval", SettingValue::text("5").unwrap())]));
+        assert!(!changed.interval);
+        options.apply(&settings(&[("interval", SettingValue::text("1").unwrap())]));
+        assert_eq!(options.interval, Duration::from_secs(1));
+    }
+
+    #[test]
+    fn alert_setting_chooses_the_line() {
+        let mut options = Options::default();
+        assert_eq!(options.alert, None);
+        for (choice, line) in [
+            ("80", Some(80)),
+            ("90", Some(90)),
+            ("95", Some(95)),
+            ("off", None),
+        ] {
+            options.apply(&settings(&[("alert", SettingValue::text(choice).unwrap())]));
+            assert_eq!(options.alert, line, "{choice}");
+        }
+    }
+
+    #[test]
+    fn alert_needs_thirty_seconds_and_rearms_after_dropping() {
+        let start = Instant::now();
+        let mut alert = Alert::default();
+        assert!(!alert.update(85, Some(80), start));
+        assert!(!alert.update(85, Some(80), start + Duration::from_secs(29)));
+        assert!(alert.update(85, Some(80), start + ALERT_SUSTAIN));
+        // Already fired: no second alert while it stays high.
+        assert!(!alert.update(95, Some(80), start + Duration::from_secs(40)));
+        assert!(alert.active());
+
+        assert!(!alert.update(79, Some(80), start + Duration::from_secs(41)));
+        assert!(!alert.active());
+        assert!(!alert.update(85, Some(80), start + Duration::from_secs(42)));
+        assert!(!alert.update(85, Some(80), start + Duration::from_secs(71)));
+        assert!(alert.update(85, Some(80), start + Duration::from_secs(72)));
+    }
+
+    #[test]
+    fn turning_the_alert_off_or_changing_it_restarts_the_wait() {
+        let start = Instant::now();
+        let mut alert = Alert::default();
+        assert!(!alert.update(90, Some(80), start));
+        assert!(!alert.update(90, None, start + Duration::from_secs(20)));
+        assert!(!alert.update(90, Some(80), start + Duration::from_secs(21)));
+        assert!(!alert.update(90, Some(80), start + Duration::from_secs(50)));
+        assert!(alert.update(90, Some(80), start + Duration::from_secs(51)));
+    }
+
+    #[test]
+    fn a_settings_event_applies_while_running() {
+        let mut plugin = connect();
+        let mut app = App::default();
+        app.update(sample(7, 8), Instant::now());
+        let mut frames = Vec::new();
+        let changed = handle(
+            &mut app,
+            PluginEvent::Settings(settings(&[
+                ("dock", SettingValue::text("number").unwrap()),
+                ("interval", SettingValue::text("5").unwrap()),
+            ])),
+            &mut plugin,
+            &|| 0,
+            &mut frames,
+        )
+        .unwrap();
+        assert!(changed.view && changed.interval && !changed.alert);
+        // Settings need no reply.
+        assert!(frames.is_empty());
+        assert_eq!(app.options.dock, DockMode::Number);
+        assert_eq!(app.options.interval, Duration::from_secs(5));
     }
 }

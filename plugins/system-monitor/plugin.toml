@@ -1,5 +1,5 @@
 id = "system-monitor@wisp"
-version = "0.2.0"
+version = "0.3.0"
 api = "0.1"
 name = "System Monitor"
 description = "CPU and memory in the dock."
@@ -14,3 +14,31 @@ name = "System Monitor"
 [[open]]
 name = "Task Manager"
 target = "taskmgr.exe"
+
+[[setting]]
+key = "dock"
+label = "Dock"
+type = "choice"
+default = "graph"
+choices = [{ value = "graph", label = "Graph" }, { value = "both", label = "Graph and number" }, { value = "number", label = "Number" }]
+
+[[setting]]
+key = "source"
+label = "Show"
+type = "choice"
+default = "cpu"
+choices = [{ value = "cpu", label = "CPU" }, { value = "memory", label = "Memory" }]
+
+[[setting]]
+key = "interval"
+label = "Update every"
+type = "choice"
+default = "2"
+choices = [{ value = "1", label = "1 second" }, { value = "2", label = "2 seconds" }, { value = "5", label = "5 seconds" }]
+
+[[setting]]
+key = "alert"
+label = "Alert when CPU stays above"
+type = "choice"
+default = "off"
+choices = [{ value = "off", label = "Off" }, { value = "80", label = "80%" }, { value = "90", label = "90%" }, { value = "95", label = "95%" }]

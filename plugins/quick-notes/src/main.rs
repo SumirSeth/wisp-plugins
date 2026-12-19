@@ -16,9 +16,9 @@ use windows::Win32::{
 };
 use windows::core::PWSTR;
 use wisp_plugin_api::{
-    self as api, Action, Badge, Button, DockView, HoverCard, HoverRow, Icon, IconFormat, IconImage,
-    LauncherItem, LauncherItems, Menu, MenuItem, Message, Route, Section, Text, Tile, TileIndex,
-    TileState,
+    self as api, Action, Badge, Button, Card, DockView, HoverCard, HoverRow, Icon, IconFormat,
+    IconImage, LauncherItem, LauncherItems, Menu, MenuItem, Message, Route, Section, SettingValue,
+    Text, Tile, TileIndex, TileState,
     lifecycle::{Plugin, PluginEvent},
 };
 
@@ -41,6 +41,53 @@ const CLEAR_ALL: u16 = 3;
 const TILE_COPY: u16 = 4;
 
 type Failure = Box<dyn std::error::Error>;
+
+/// The dock's shape, from the `dock` setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DockMode {
+    Icon,
+    Note,
+}
+
+/// User settings, applied as snapshots from Wisp.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Options {
+    dock: DockMode,
+    badge: bool,
+    ages: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            dock: DockMode::Icon,
+            badge: true,
+            ages: true,
+        }
+    }
+}
+
+impl Options {
+    /// Applies a full snapshot, reporting whether anything changed.
+    fn apply(&mut self, settings: &api::Settings) -> bool {
+        let before = *self;
+        for (key, value) in settings.iter() {
+            match (key, value) {
+                ("dock", SettingValue::Text(choice)) => {
+                    self.dock = if choice.as_str() == "note" {
+                        DockMode::Note
+                    } else {
+                        DockMode::Icon
+                    };
+                }
+                ("badge", SettingValue::Toggle(on)) => self.badge = *on,
+                ("ages", SettingValue::Toggle(on)) => self.ages = *on,
+                _ => {}
+            }
+        }
+        *self != before
+    }
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
@@ -127,6 +174,7 @@ fn serve(
     unix: impl Fn() -> u64,
 ) -> Result<(), Failure> {
     let mut confirm = Confirm::default();
+    let mut options = Options::default();
     let mut published = Published::default();
     let mut results: Vec<LauncherAction> = Vec::new();
     // The host only marks a plugin ready after its first view, so publish the
@@ -138,6 +186,7 @@ fn serve(
         &Ui {
             store: &store,
             confirm: &confirm,
+            options,
             now: Instant::now(),
             unix: unix(),
         },
@@ -154,15 +203,19 @@ fn serve(
                 &Ui {
                     store: &store,
                     confirm: &confirm,
+                    options,
                     now,
                     unix: now_unix,
                 },
             )?;
         }
-        let deadline = [confirm.deadline(), age_deadline(now, now_unix, &store)]
-            .into_iter()
-            .flatten()
-            .min();
+        let deadline = [
+            confirm.deadline(),
+            age_deadline(now, now_unix, &store, options),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         let message = match deadline {
             Some(until) => {
                 match requests.recv_timeout(until.saturating_duration_since(Instant::now())) {
@@ -210,6 +263,7 @@ fn serve(
                     &Ui {
                         store: &store,
                         confirm: &confirm,
+                        options,
                         now,
                         unix: unix(),
                     },
@@ -275,13 +329,30 @@ fn serve(
                         &Ui {
                             store: &store,
                             confirm: &confirm,
+                            options,
                             now: Instant::now(),
                             unix: unix(),
                         },
                     )?;
                 }
             }
-            PluginEvent::Settings(_) | PluginEvent::Environment(_) => {}
+            PluginEvent::Settings(settings) => {
+                if options.apply(&settings) {
+                    publish(
+                        &mut pipe,
+                        connection,
+                        &mut published,
+                        &Ui {
+                            store: &store,
+                            confirm: &confirm,
+                            options,
+                            now: Instant::now(),
+                            unix: unix(),
+                        },
+                    )?;
+                }
+            }
+            PluginEvent::Environment(_) => {}
             PluginEvent::Initialize(_) => return Err("Unexpected Wisp plugin handshake".into()),
         }
     }
@@ -308,6 +379,7 @@ struct Published {
 struct Ui<'a> {
     store: &'a Store,
     confirm: &'a Confirm,
+    options: Options,
     now: Instant,
     unix: u64,
 }
@@ -350,17 +422,45 @@ fn dock_view(ui: &Ui<'_>) -> Result<DockView, api::Error> {
         "Clear all"
     };
     menu.push(menu_item(clear, CLEAR_ALL, has_notes)?)?;
+    let hover = Some(hover(ui)?);
+    if ui.options.dock == DockMode::Note {
+        let mut view = DockView::card_only(Text::new("Quick Notes")?, note_card(ui)?, menu);
+        view.hover = hover;
+        return Ok(view);
+    }
     let mut buttons = api::Buttons::default();
     buttons.push(Button {
         icon: Icon::Custom(NOTE_ICON),
         action: Some(Action::OpenLauncher),
         scroll: None,
-        badge: has_notes.then(|| Badge::Count(u16::try_from(count).unwrap_or(u16::MAX))),
+        badge: (ui.options.badge && has_notes)
+            .then(|| Badge::Count(u16::try_from(count).unwrap_or(u16::MAX))),
         graph: None,
     })?;
     let mut view = DockView::new(Text::new("Quick Notes")?, buttons, menu)?;
-    view.hover = Some(hover(ui)?);
+    view.hover = hover;
     Ok(view)
+}
+
+/// The latest note as a text-only card, or an invitation when there is none.
+fn note_card(ui: &Ui<'_>) -> Result<Card, api::Error> {
+    let (title, subtitle) = match ui.store.latest() {
+        Some(note) => (
+            clip(&note.text, api::MAX_TITLE),
+            note.age(ui.unix).unwrap_or_default(),
+        ),
+        None => ("No notes".to_owned(), "Click to add one".to_owned()),
+    };
+    Ok(Card {
+        title: Text::new(&title)?,
+        subtitle: Text::optional(&subtitle),
+        app: None,
+        art: None,
+        icon: None,
+        action: Some(Action::OpenLauncher),
+        scroll: None,
+        graph: None,
+    })
 }
 
 fn hover(ui: &Ui<'_>) -> Result<HoverCard, api::Error> {
@@ -378,11 +478,16 @@ fn hover(ui: &Ui<'_>) -> Result<HoverCard, api::Error> {
     // Newest first, as the store keeps them.
     let end = HOVER_NOTES.min(notes.len());
     for note in &notes[..end] {
-        let age = note.age(ui.unix).unwrap_or_default();
-        hover.push(HoverRow::Text {
-            label: Text::new(&clip(&note.text, api::MAX_LABEL))?,
-            value: Text::new(if age.is_empty() { "\u{2014}" } else { &age })?,
-        })?;
+        let label = Text::new(&clip(&note.text, api::MAX_LABEL))?;
+        if ui.options.ages {
+            let age = note.age(ui.unix).unwrap_or_default();
+            hover.push(HoverRow::Text {
+                label,
+                value: Text::new(if age.is_empty() { "\u{2014}" } else { &age })?,
+            })?;
+        } else {
+            hover.push(HoverRow::Line { text: label })?;
+        }
     }
     let more = notes.len() - end;
     let mut footer = Vec::new();
@@ -540,7 +645,11 @@ fn next_age_change(now: u64, created: u64) -> Option<u64> {
     Some((next - age).max(1))
 }
 
-fn age_deadline(now: Instant, unix: u64, store: &Store) -> Option<Instant> {
+fn age_deadline(now: Instant, unix: u64, store: &Store, options: Options) -> Option<Instant> {
+    // Ages are shown in the hover card, or under the latest note's title.
+    if !options.ages && options.dock != DockMode::Note {
+        return None;
+    }
     store
         .notes
         .iter()
@@ -988,9 +1097,14 @@ mod tests {
     }
 
     fn ui<'a>(store: &'a Store, confirm: &'a Confirm) -> Ui<'a> {
+        ui_with(store, confirm, Options::default())
+    }
+
+    fn ui_with<'a>(store: &'a Store, confirm: &'a Confirm, options: Options) -> Ui<'a> {
         Ui {
             store,
             confirm,
+            options,
             now: Instant::now(),
             unix: 1_000,
         }
@@ -1257,6 +1371,106 @@ mod tests {
         assert_eq!(buttons[0].action, Some(Action::OpenLauncher));
         assert!(buttons[0].scroll.is_none());
         assert_eq!(buttons[0].badge, Some(Badge::Count(2)));
+    }
+
+    #[test]
+    fn dock_setting_switches_to_the_latest_note_card() {
+        let mut store = Store::load(None);
+        store.add("buy milk", 900);
+        let options = Options::default();
+        let view = dock_view(&ui_with(&store, &Confirm::default(), options)).unwrap();
+        assert!(view.card.is_none());
+        assert_eq!(view.buttons().len(), 1);
+
+        let mut options = options;
+        let mut settings = api::Settings::default();
+        settings
+            .push("dock", SettingValue::text("note").unwrap())
+            .unwrap();
+        assert!(options.apply(&settings));
+        let view = dock_view(&ui_with(&store, &Confirm::default(), options)).unwrap();
+        assert!(view.buttons().is_empty());
+        assert_eq!(view.parts(), 1);
+        let card = view.card.as_ref().unwrap();
+        assert_eq!(card.title.as_str(), "buy milk");
+        assert_eq!(card.subtitle.as_ref().unwrap().as_str(), "1 min ago");
+        assert_eq!(card.action, Some(Action::OpenLauncher));
+        assert_eq!(view.menu.len(), 4);
+        assert!(view.hover.is_some());
+    }
+
+    #[test]
+    fn latest_note_mode_without_notes_invites_one() {
+        let store = Store::load(None);
+        let options = Options {
+            dock: DockMode::Note,
+            ..Options::default()
+        };
+        let view = dock_view(&ui_with(&store, &Confirm::default(), options)).unwrap();
+        let card = view.card.as_ref().unwrap();
+        assert_eq!(card.title.as_str(), "No notes");
+        assert_eq!(card.subtitle.as_ref().unwrap().as_str(), "Click to add one");
+    }
+
+    #[test]
+    fn the_badge_setting_only_hides_the_icon_button_count() {
+        let mut store = Store::load(None);
+        store.add("one", 1);
+        let options = Options {
+            badge: false,
+            ..Options::default()
+        };
+        let view = dock_view(&ui_with(&store, &Confirm::default(), options)).unwrap();
+        assert_eq!(view.buttons()[0].badge, None);
+    }
+
+    #[test]
+    fn the_ages_setting_turns_hover_rows_into_plain_lines() {
+        let mut store = Store::load(None);
+        store.add("first", 940);
+        store.add("second", 950);
+        let options = Options {
+            ages: false,
+            ..Options::default()
+        };
+        let view = dock_view(&ui_with(&store, &Confirm::default(), options)).unwrap();
+        let rows: Vec<_> = view.hover.as_ref().unwrap().rows().collect();
+        assert!(matches!(rows[0], HoverRow::Line { text } if text.as_str() == "second"));
+        assert!(matches!(rows[1], HoverRow::Line { text } if text.as_str() == "first"));
+
+        // The default keeps the ages as values.
+        let view = dock_view(&ui(&store, &Confirm::default())).unwrap();
+        assert!(matches!(
+            view.hover.as_ref().unwrap().rows().next().unwrap(),
+            HoverRow::Text { .. }
+        ));
+    }
+
+    #[test]
+    fn settings_apply_live_and_only_report_real_changes() {
+        let mut options = Options::default();
+        let mut settings = api::Settings::default();
+        settings
+            .push("dock", SettingValue::text("note").unwrap())
+            .unwrap();
+        settings.push("badge", SettingValue::Toggle(false)).unwrap();
+        settings.push("ages", SettingValue::Toggle(false)).unwrap();
+        assert!(options.apply(&settings));
+        assert_eq!(
+            options,
+            Options {
+                dock: DockMode::Note,
+                badge: false,
+                ages: false
+            }
+        );
+        assert!(!options.apply(&settings));
+
+        let mut icon = api::Settings::default();
+        icon.push("dock", SettingValue::text("icon").unwrap())
+            .unwrap();
+        assert!(options.apply(&icon));
+        assert_eq!(options.dock, DockMode::Icon);
     }
 
     #[test]
