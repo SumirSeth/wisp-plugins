@@ -1,6 +1,6 @@
 [package]
-name = "wisp-pulse"
-version = "0.1.1"
+name = "wisp-system-monitor"
+version = "0.1.0"
 edition = "2024"
 publish = false
 
