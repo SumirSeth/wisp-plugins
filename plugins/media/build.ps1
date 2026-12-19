@@ -16,4 +16,7 @@ $package = Join-Path $destinationRoot 'media@wisp'
 [IO.Directory]::CreateDirectory($package) | Out-Null
 Copy-Item -LiteralPath (Join-Path $target 'release/wisp-media.exe') -Destination $package -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'plugin.toml') -Destination $package -Force
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'icon.png')) {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'icon.png') -Destination $package -Force
+}
 Write-Output $package

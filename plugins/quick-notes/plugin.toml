@@ -3,6 +3,7 @@ version = "0.1.0"
 api = "0.1"
 name = "Quick Notes"
 description = "Capture a thought without leaving what you're doing."
+icon = "icon.png"
 extension = "dock-section"
 executable = "wisp-notes.exe"
 

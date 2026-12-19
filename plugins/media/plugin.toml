@@ -3,6 +3,7 @@ version = "0.3.2"
 api = "0.1"
 name = "Media"
 description = "What's playing, with art and controls, in the dock."
+icon = "icon.png"
 extension = "dock-section"
 executable = "wisp-media.exe"
 

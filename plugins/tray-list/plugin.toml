@@ -2,6 +2,7 @@ id = "tray-list@wisp"
 api = "0.1"
 name = "Tray List"
 description = "Shows hidden tray icons as a list with their names."
+icon = "icon.png"
 extension = "tray-flyout"
 presentation = "list"
 

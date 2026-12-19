@@ -3,6 +3,7 @@ version = "0.1.0"
 api = "0.1"
 name = "System Monitor"
 description = "CPU and memory in the dock."
+icon = "icon.png"
 extension = "dock-section"
 executable = "wisp-system-monitor.exe"
 

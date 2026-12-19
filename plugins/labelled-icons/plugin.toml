@@ -2,6 +2,7 @@ id = "labelled-icons@wisp"
 api = "0.1"
 name = "Labelled Icons"
 description = "Gives each window its own dock button with its title."
+icon = "icon.png"
 extension = "dock-apps"
 presentation = "labelled"
 
