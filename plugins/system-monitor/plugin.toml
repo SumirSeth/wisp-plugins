@@ -1,0 +1,33 @@
+id = "system-monitor@wisp"
+version = "0.1.0"
+api = "0.1"
+name = "System Monitor"
+description = "CPU and memory in the dock."
+extension = "dock-section"
+executable = "wisp-system-monitor.exe"
+
+[[section]]
+id = "main"
+name = "System Monitor"
+
+[[tile]]
+id = "cpu"
+name = "CPU"
+
+[[tile]]
+id = "memory"
+name = "Memory"
+
+[[setting]]
+key = "show"
+label = "Show"
+type = "choice"
+default = "both"
+choices = [{ value = "both", label = "CPU and memory" }, { value = "cpu", label = "CPU" }, { value = "memory", label = "Memory" }]
+
+[[setting]]
+key = "alert-cpu"
+label = "Alert when CPU stays above"
+type = "choice"
+default = "off"
+choices = [{ value = "off", label = "Off" }, { value = "80", label = "80%" }, { value = "90", label = "90%" }, { value = "95", label = "95%" }]

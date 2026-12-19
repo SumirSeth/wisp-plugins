@@ -5,7 +5,7 @@ members = [
     "plugins/dice",
     "plugins/chrono",
     "plugins/quick-notes",
-    "plugins/pulse",
+    "plugins/system-monitor",
 ]
 resolver = "3"
 
