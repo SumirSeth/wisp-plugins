@@ -27,6 +27,11 @@ version = "1.0.0"
 api = "0.1"
 homepage = "https://github.com/you/wisp-weather"
 
+# Optional: the icon the store shows.
+[plugin.icon]
+url = "https://github.com/you/wisp-weather/releases/download/v1.0.0/icon.png"
+sha256 = "<SHA-256 of the file>"
+
 [[plugin.file]]
 name = "plugin.toml"
 url = "https://github.com/you/wisp-weather/releases/download/v1.0.0/plugin.toml"
@@ -42,7 +47,7 @@ Get a file's SHA-256 with `Get-FileHash <file>` in PowerShell or `sha256sum <fil
 
 Limits: `name` and `author` at most 40 bytes, `description` at most 120, all on
 one line; 1 to 16 files of at most 32 MiB each; plain file names with no
-folders.
+folders. The icon is a square PNG, 16 to 256 pixels, of at most 64 KiB.
 
 The pull request's checks download every file and compare its SHA-256, and
 check that `plugin.toml` has the same `id`, `api`, `name` and `description` as

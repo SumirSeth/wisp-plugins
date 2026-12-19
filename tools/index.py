@@ -7,7 +7,8 @@
 `check` applies the same rules Wisp applies when it reads the index, and
 fails on any listing Wisp would skip. With --download it also fetches every
 file and compares its SHA-256. `set` adds or replaces the listing for an
-official package built into DIR and released under TAG.
+official package built into DIR and released under TAG. A package with an
+icon.png uses it as the store icon; otherwise the listing keeps its icon.
 """
 
 import argparse
@@ -24,6 +25,7 @@ OFFICIAL_URL = f"https://github.com/{REPO}/releases/download/"
 MAX_INDEX = 1 << 20
 MAX_LISTINGS = 500
 MAX_FILE = 32 << 20
+MAX_ICON = 64 << 10
 ID = re.compile(r"^[a-z]([a-z0-9-]*[a-z0-9])?@[a-z]([a-z0-9-]*[a-z0-9])?$")
 HEX = re.compile(r"^[0-9a-fA-F]{64}$")
 RESERVED = {"con", "prn", "aux", "nul"} | {f"com{i}" for i in range(1, 10)} | {f"lpt{i}" for i in range(1, 10)}
@@ -51,7 +53,7 @@ def file_name_ok(name):
 def problems(listing):
     """Why Wisp would skip this listing; empty if it would show it."""
     out = []
-    unknown = set(listing) - set(FIELDS) - {"file"}
+    unknown = set(listing) - set(FIELDS) - {"file", "icon"}
     if unknown:
         out.append(f"unknown fields {sorted(unknown)}")
     pid = listing.get("id")
@@ -63,6 +65,17 @@ def problems(listing):
     homepage = listing.get("homepage")
     if homepage is not None and not (isinstance(homepage, str) and homepage.startswith("https://") and len(homepage) <= 300):
         out.append("homepage must be an https:// URL")
+    icon = listing.get("icon")
+    if icon is not None and not (
+        isinstance(icon, dict)
+        and set(icon) == {"url", "sha256"}
+        and isinstance(icon["url"], str)
+        and icon["url"].startswith("https://")
+        and len(icon["url"]) <= 500
+        and isinstance(icon["sha256"], str)
+        and HEX.match(icon["sha256"])
+    ):
+        out.append("icon needs exactly an https:// url and a 64-hex-digit sha256")
     files = listing.get("file")
     if not isinstance(files, list) or not 1 <= len(files) <= 16:
         return out + ["a listing has 1 to 16 files"]
@@ -84,6 +97,18 @@ def problems(listing):
     if "plugin.toml" not in seen:
         out.append("files must include plugin.toml")
     return out
+
+
+def icon_problem(data):
+    """Why Wisp would not show this store icon; None if it would."""
+    if len(data) > MAX_ICON:
+        return "icon is over 64 KiB"
+    if not data.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR"):
+        return "icon must be a PNG"
+    width, height = int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+    if width != height or not 16 <= width <= 256:
+        return "icon must be square, 16 to 256 pixels"
+    return None
 
 
 def official(listing):
@@ -125,6 +150,15 @@ def check(args):
         if not found and pid.endswith("@wisp") and not official(listing):
             found.append("@wisp IDs are reserved for files released from " + REPO)
         if not found and args.download and (not args.only or pid in args.only):
+            if "icon" in listing:
+                try:
+                    data = download(listing["icon"]["url"])
+                    if hashlib.sha256(data).hexdigest() != listing["icon"]["sha256"].lower():
+                        found.append("icon: SHA-256 does not match")
+                    elif problem := icon_problem(data):
+                        found.append(problem)
+                except Exception as error:  # noqa: BLE001 - report every failure
+                    found.append(f"icon: {error}")
             for f in listing["file"]:
                 try:
                     data = download(f["url"])
@@ -160,6 +194,8 @@ def write(index):
     for listing in listings:
         lines += ["", "[[plugin]]"]
         lines += [f"{field} = {quote(listing[field])}" for field in FIELDS if field in listing]
+        if "icon" in listing:
+            lines += ["", "[plugin.icon]"] + [f"{key} = {quote(listing['icon'][key])}" for key in ("url", "sha256")]
         for f in listing["file"]:
             lines += ["", "[[plugin.file]]"] + [f"{key} = {quote(f[key])}" for key in ("name", "url", "sha256")]
     INDEX.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
@@ -188,10 +224,23 @@ def set_listing(args):
     }
     if listing["homepage"] is None:
         del listing["homepage"]
+    index = load() if INDEX.exists() else {"schema": 1}
+    icon = package / "icon.png"
+    if icon.is_file():
+        if problem := icon_problem(icon.read_bytes()):
+            sys.exit(problem)
+        listing["icon"] = {
+            "url": f"{OFFICIAL_URL}{args.tag}/icon.png",
+            "sha256": hashlib.sha256(icon.read_bytes()).hexdigest(),
+        }
+    else:
+        # A release without an icon keeps the one already listed.
+        old = next((l for l in index.get("plugin", []) if l.get("id") == listing["id"]), {})
+        if "icon" in old:
+            listing["icon"] = old["icon"]
     found = problems(listing)
     if found:
         sys.exit("\n".join(found))
-    index = load() if INDEX.exists() else {"schema": 1}
     index["plugin"] = [l for l in index.get("plugin", []) if l.get("id") != listing["id"]] + [listing]
     write(index)
     print(f"{listing['id']} {args.version}: {len(files)} files")

@@ -11,6 +11,10 @@ version = "0.1.1"
 api = "0.1"
 homepage = "https://github.com/SumirSeth/wisp-plugins/tree/main/plugins/labelled-icons"
 
+[plugin.icon]
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/labelled-icons-v0.1.1/icon.png"
+sha256 = "2578a96cf3da17d1c02ed428508687a272354dbedc7b7507ad989b26c5b83777"
+
 [[plugin.file]]
 name = "plugin.toml"
 url = "https://github.com/SumirSeth/wisp-plugins/releases/download/labelled-icons-v0.1.1/plugin.toml"
@@ -24,6 +28,10 @@ author = "Wisp"
 version = "0.1.0"
 api = "0.1"
 homepage = "https://github.com/SumirSeth/wisp-plugins/tree/main/plugins/media"
+
+[plugin.icon]
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/media-v0.1.0/icon.png"
+sha256 = "10a04cb04855d5e48731a330f14085a37e249379a49db6bfbbe4d9baeed0a99b"
 
 [[plugin.file]]
 name = "plugin.toml"
@@ -43,6 +51,10 @@ author = "Wisp"
 version = "0.1.1"
 api = "0.1"
 homepage = "https://github.com/SumirSeth/wisp-plugins/tree/main/plugins/tray-list"
+
+[plugin.icon]
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/tray-list-v0.1.1/icon.png"
+sha256 = "3dbb2b5e47e378c1b3e1d964ae531ea17370bb4ac2f80ac79d792bf796f8d23d"
 
 [[plugin.file]]
 name = "plugin.toml"
