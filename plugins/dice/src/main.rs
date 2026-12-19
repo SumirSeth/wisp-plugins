@@ -22,9 +22,15 @@ type Failure = Box<dyn std::error::Error>;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
-    let (Some(flag), Some(name), None) = (args.next(), args.next(), args.next()) else {
-        return Err("Wisp starts this companion with --pipe <name>".into());
+    let usage = "Wisp starts this companion with --pipe <name> [--data <path>]";
+    let (Some(flag), Some(name)) = (args.next(), args.next()) else {
+        return Err(usage.into());
     };
+    match (args.next(), args.next(), args.next()) {
+        (None, None, None) => {}
+        (Some(data), Some(_), None) if data == "--data" => {}
+        _ => return Err(usage.into()),
+    }
     if flag != "--pipe" || !name.to_string_lossy().starts_with(r"\\.\pipe\wisp-plugin-") {
         return Err("Expected a local Wisp plugin pipe".into());
     }
@@ -646,6 +652,7 @@ mod tests {
     #[test]
     fn launcher_offers_defaults_and_the_asked_roll() {
         let mut bag = Bag::default();
+        assert_eq!(bag.results("").unwrap(), bag.results("roll").unwrap());
         assert_eq!(bag.results("roll").unwrap().iter().count(), 3);
         assert_eq!(bag.pending.len(), 3);
         assert_eq!(bag.results("2d6").unwrap().iter().count(), 1);

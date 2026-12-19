@@ -1,5 +1,5 @@
 id = "focus-timer@wisp"
-version = "0.3.2"
+version = "0.3.3"
 name = "Focus Timer"
 description = "Set a countdown from the dock."
 extension = "dock-section"

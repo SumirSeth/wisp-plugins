@@ -25,9 +25,15 @@ type Failure = Box<dyn std::error::Error>;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
-    let (Some(flag), Some(name), None) = (args.next(), args.next(), args.next()) else {
-        return Err("Wisp starts this companion with --pipe <name>".into());
+    let usage = "Wisp starts this companion with --pipe <name> [--data <path>]";
+    let (Some(flag), Some(name)) = (args.next(), args.next()) else {
+        return Err(usage.into());
     };
+    match (args.next(), args.next(), args.next()) {
+        (None, None, None) => {}
+        (Some(data), Some(_), None) if data == "--data" => {}
+        _ => return Err(usage.into()),
+    }
     if flag != "--pipe" || !name.to_string_lossy().starts_with(r"\\.\pipe\wisp-plugin-") {
         return Err("Expected a local Wisp plugin pipe".into());
     }
@@ -437,7 +443,16 @@ fn view(display: Option<Display>) -> Result<DockView, api::Error> {
 fn launcher_items(query: &str) -> Result<LauncherItems, api::Error> {
     let mut items = LauncherItems::default();
     let query = query.trim();
-    if let Ok(minutes @ 1..=MAX_MINUTES) = query.parse::<u16>() {
+    let custom;
+    let durations: &[u16] = if query.is_empty() {
+        &[25, 5, 15]
+    } else if let Ok(minutes @ 1..=MAX_MINUTES) = query.parse::<u16>() {
+        custom = [minutes];
+        &custom
+    } else {
+        &[]
+    };
+    for &minutes in durations {
         let unit = if minutes == 1 { "minute" } else { "minutes" };
         items.push(LauncherItem::new(
             Text::new(&format!("Start {minutes} {unit}"))?,
@@ -655,6 +670,8 @@ mod tests {
 
     #[test]
     fn launcher_offers_bounded_durations_only() {
+        let defaults = launcher_items("").unwrap();
+        assert!(defaults.iter().map(|item| item.action).eq([25, 5, 15]));
         let custom = launcher_items(" 1 ").unwrap();
         let item = custom.iter().next().unwrap();
         assert_eq!(item.title.as_str(), "Start 1 minute");

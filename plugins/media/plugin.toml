@@ -1,5 +1,5 @@
 id = "media@wisp"
-version = "0.3.1"
+version = "0.3.2"
 api = "0.1"
 name = "Media"
 description = "What's playing, with art and controls, in the dock."
