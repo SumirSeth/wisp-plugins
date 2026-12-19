@@ -5,8 +5,8 @@ Capture a thought without leaving what you are doing.
 ## Launcher
 
 Type `note buy milk` to save a note. `note` alone lists the most recent notes.
-Opening an existing note copies it to the clipboard, and `note -milk` removes
-the newest note that matches.
+Opening a note copies it to the clipboard. Press Tab on a note to edit or
+delete it. Edit puts the note in the box; change it and pick Save changes.
 
 ## Dock
 

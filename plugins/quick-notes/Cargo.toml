@@ -1,9 +1,9 @@
 [package]
 name = "wisp-notes"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 publish = false
 
 [dependencies]
-wisp-plugin-api = { git = "https://github.com/SumirSeth/wisp.git", rev = "bc93977d9a8b936cfa324e2907ffa359d68ed528" }
+wisp-plugin-api = { git = "https://github.com/SumirSeth/wisp.git", rev = "931a846caf9722d9fff1cc9a6262de21a90fc982" }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_DataExchange", "Win32_System_IO", "Win32_System_Memory", "Win32_System_Threading"] }

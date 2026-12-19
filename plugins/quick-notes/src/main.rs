@@ -17,8 +17,8 @@ use windows::Win32::{
 use windows::core::PWSTR;
 use wisp_plugin_api::{
     self as api, Action, Badge, Button, Card, DockView, HoverCard, HoverRow, Icon, IconFormat,
-    IconImage, LauncherItem, LauncherItems, Menu, MenuItem, Message, Route, Section, SettingValue,
-    Text, Tile, TileIndex, TileState,
+    IconImage, ItemAction, LauncherItem, LauncherItems, Menu, MenuItem, Message, Route, Section,
+    SettingValue, Text, Then, Tile, TileIndex, TileState,
     lifecycle::{Plugin, PluginEvent},
 };
 
@@ -177,6 +177,8 @@ fn serve(
     let mut options = Options::default();
     let mut published = Published::default();
     let mut results: Vec<LauncherAction> = Vec::new();
+    // The note being edited in the launcher, by its text before the edit.
+    let mut editing: Option<String> = None;
     // The host only marks a plugin ready after its first view, so publish the
     // dock and tile before waiting for input.
     publish(
@@ -292,8 +294,12 @@ fn serve(
                 write_message(&connection.reply(tick(), id, false)?, &mut pipe)?;
             }
             PluginEvent::Query { id, text } => {
-                results.clear();
-                let items = launcher_items(&store, text.as_str(), &mut results)?;
+                // Clearing the text, or opening note mode afresh, ends an edit.
+                if text.as_str().trim().is_empty() {
+                    editing = None;
+                }
+                let items =
+                    launcher_items(&store, text.as_str(), editing.as_deref(), &mut results)?;
                 write_message(
                     &Message::V01(Route::Results {
                         id,
@@ -315,7 +321,19 @@ fn serve(
                     Some(LauncherAction::Copy(text)) => (copy_to_clipboard(text), false),
                     Some(LauncherAction::Delete(text)) => {
                         let deleted = store.delete(text);
+                        if editing.as_deref() == Some(text.as_str()) {
+                            editing = None;
+                        }
                         (deleted, deleted)
+                    }
+                    Some(LauncherAction::Edit(text)) => {
+                        editing = Some(text.clone());
+                        (true, false)
+                    }
+                    Some(LauncherAction::Save { old, new }) => {
+                        editing = None;
+                        let saved = store.replace(old, new);
+                        (saved, saved)
                     }
                     None => (false, false),
                 };
@@ -666,53 +684,81 @@ enum LauncherAction {
     Add(String),
     Copy(String),
     Delete(String),
+    /// Puts the note in the launcher to edit; Save replaces it.
+    Edit(String),
+    Save {
+        old: String,
+        new: String,
+    },
 }
 
+/// Records an action and returns the ID the launcher sends back for it.
+fn action_id(results: &mut Vec<LauncherAction>, action: LauncherAction) -> u16 {
+    results.push(action);
+    results.len() as u16
+}
+
+/// The launcher rows for `text`. While a note is being edited, its changed
+/// text is saved over it or added as a new note; otherwise text adds a note
+/// and matching notes follow. Tab on a note offers Edit and Delete.
 fn launcher_items(
     store: &Store,
     text: &str,
+    editing: Option<&str>,
     results: &mut Vec<LauncherAction>,
 ) -> Result<LauncherItems, api::Error> {
     results.clear();
     let mut items = LauncherItems::default();
     let text = text.trim();
-    // A leading "-" with something after it removes the newest matching note.
-    // Requiring the text makes an accidental Enter impossible: the row names
-    // exactly what goes away.
-    let (delete, needle) = match text.strip_prefix('-') {
-        Some(rest) if !rest.trim().is_empty() => (true, rest.trim()),
-        _ => (false, text),
-    };
-    if !delete && !text.is_empty() {
-        let mut item = LauncherItem::new(Text::new("Add note")?, 1);
+    let editing = editing.filter(|old| store.notes.iter().any(|note| note.text == *old));
+    if let (Some(old), false) = (editing, text.is_empty()) {
+        let save = action_id(
+            results,
+            LauncherAction::Save {
+                old: old.to_owned(),
+                new: text.to_owned(),
+            },
+        );
+        let mut item = LauncherItem::new(Text::new("Save changes")?, save);
         item.subtitle = Text::optional(&clip(text, api::MAX_LAUNCHER_SUBTITLE));
         item.icon = Some(Icon::Note);
         items.push(item)?;
-        results.push(LauncherAction::Add(text.to_owned()));
+        let add = action_id(results, LauncherAction::Add(text.to_owned()));
+        let mut item = LauncherItem::new(Text::new("Add as new note")?, add);
+        item.icon = Some(Icon::Note);
+        items.push(item)?;
+        return Ok(items);
     }
-    for note in store
-        .notes
-        .iter()
-        .filter(|note| matches(&note.text, needle))
-    {
+    if !text.is_empty() {
+        let add = action_id(results, LauncherAction::Add(text.to_owned()));
+        let mut item = LauncherItem::new(Text::new("Add note")?, add);
+        item.subtitle = Text::optional(&clip(text, api::MAX_LAUNCHER_SUBTITLE));
+        item.icon = Some(Icon::Note);
+        items.push(item)?;
+    }
+    for note in store.notes.iter().filter(|note| matches(&note.text, text)) {
         if items.len() >= api::MAX_LAUNCHER_ITEMS {
             break;
         }
         let note = note.text.as_str();
-        let action = items.len() as u16 + 1;
-        let mut item = LauncherItem::new(Text::new(&clip(note, api::MAX_LAUNCHER_TITLE))?, action);
-        item.subtitle = Some(Text::new(if delete {
-            "Delete note"
-        } else {
-            "Copy to clipboard"
-        })?);
+        let copy = action_id(results, LauncherAction::Copy(note.to_owned()));
+        let mut item = LauncherItem::new(Text::new(&clip(note, api::MAX_LAUNCHER_TITLE))?, copy);
+        item.subtitle = Some(Text::new("Copy to clipboard")?);
         item.icon = Some(Icon::Custom(NOTE_ICON));
+        let edit = action_id(results, LauncherAction::Edit(note.to_owned()));
+        item.more.push(ItemAction {
+            label: Text::new("Edit")?,
+            action: edit,
+            then: Then::Fill,
+        })?;
+        let delete = action_id(results, LauncherAction::Delete(note.to_owned()));
+        item.more.push(ItemAction {
+            label: Text::new("Delete")?,
+            action: delete,
+            then: Then::Stay,
+        })?;
+        item.fill = Some(api::QueryText::new(note)?);
         items.push(item)?;
-        results.push(if delete {
-            LauncherAction::Delete(note.to_owned())
-        } else {
-            LauncherAction::Copy(note.to_owned())
-        });
     }
     Ok(items)
 }
@@ -890,6 +936,27 @@ impl Store {
             return false;
         }
         self.notes.remove(index);
+        self.dirty = true;
+        true
+    }
+
+    /// Replaces a note's text in place, keeping its time and position. A
+    /// copy of the new text elsewhere is dropped, as `add` does.
+    fn replace(&mut self, old: &str, new: &str) -> bool {
+        let new = clean_note(new);
+        let Some(index) = self.notes.iter().position(|note| note.text == old) else {
+            return false;
+        };
+        if new.is_empty() || new == old {
+            return false;
+        }
+        self.notes[index].text = new.clone();
+        let mut at = 0;
+        self.notes.retain(|note| {
+            let keep = at == index || note.text != new;
+            at += 1;
+            keep
+        });
         self.dirty = true;
         true
     }
@@ -1279,63 +1346,90 @@ mod tests {
         store.add("milk tea", 3);
         let mut results = Vec::new();
 
-        let items = launcher_items(&store, "milk", &mut results).unwrap();
+        let items = launcher_items(&store, "milk", None, &mut results).unwrap();
         let rows: Vec<_> = items.iter().collect();
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].title.as_str(), "Add note");
         assert_eq!(rows[0].subtitle.as_ref().unwrap().as_str(), "milk");
+        assert!(rows[0].more.is_empty());
         assert_eq!(rows[1].title.as_str(), "milk tea");
         assert_eq!(
             rows[1].subtitle.as_ref().unwrap().as_str(),
             "Copy to clipboard"
         );
         assert_eq!(rows[2].title.as_str(), "buy milk");
-        assert_eq!(
-            results,
-            [
-                LauncherAction::Add("milk".into()),
-                LauncherAction::Copy("milk tea".into()),
-                LauncherAction::Copy("buy milk".into()),
-            ]
-        );
+        let at = |id: u16| &results[usize::from(id) - 1];
+        assert_eq!(*at(rows[0].action), LauncherAction::Add("milk".into()));
+        assert_eq!(*at(rows[1].action), LauncherAction::Copy("milk tea".into()));
+        assert_eq!(*at(rows[2].action), LauncherAction::Copy("buy milk".into()));
 
-        let items = launcher_items(&store, "", &mut results).unwrap();
+        let items = launcher_items(&store, "", None, &mut results).unwrap();
         assert_eq!(items.iter().count(), 3);
-        assert!(
-            results
-                .iter()
-                .all(|result| matches!(result, LauncherAction::Copy(_)))
-        );
-
-        let items = launcher_items(&store, "MILK", &mut results).unwrap();
+        let items = launcher_items(&store, "MILK", None, &mut results).unwrap();
         assert_eq!(items.iter().count(), 3);
-        let items = launcher_items(&store, "zzz", &mut results).unwrap();
+        let items = launcher_items(&store, "zzz", None, &mut results).unwrap();
         assert_eq!(items.iter().count(), 1);
     }
 
     #[test]
-    fn delete_rows_remove_the_named_note() {
+    fn tab_on_a_note_offers_edit_and_delete() {
         let mut store = Store::load(None);
         store.add("buy milk", 1);
-        store.add("milk tea", 2);
         let mut results = Vec::new();
+        let items = launcher_items(&store, "", None, &mut results).unwrap();
+        let row = items.iter().next().unwrap();
+        assert_eq!(row.fill.as_ref().unwrap().as_str(), "buy milk");
+        let more: Vec<_> = row
+            .more
+            .iter()
+            .map(|more| (more.label.as_str(), more.then))
+            .collect();
+        assert_eq!(more, [("Edit", Then::Fill), ("Delete", Then::Stay)]);
+        let at = |id: u16| &results[usize::from(id) - 1];
+        assert_eq!(
+            *at(row.more[0].action),
+            LauncherAction::Edit("buy milk".into())
+        );
+        assert_eq!(
+            *at(row.more[1].action),
+            LauncherAction::Delete("buy milk".into())
+        );
+        assert!(row.valid());
+    }
 
-        let items = launcher_items(&store, "-milk", &mut results).unwrap();
+    #[test]
+    fn an_edit_saves_over_the_note_or_adds_a_new_one() {
+        let mut store = Store::load(None);
+        store.add("buy milk", 1);
+        store.add("call dentist", 2);
+        let mut results = Vec::new();
+        let items = launcher_items(&store, "buy oat milk", Some("buy milk"), &mut results).unwrap();
         let rows: Vec<_> = items.iter().collect();
         assert_eq!(rows.len(), 2);
-        assert!(
-            rows.iter()
-                .all(|row| row.subtitle.as_ref().unwrap().as_str() == "Delete note")
+        assert_eq!(rows[0].title.as_str(), "Save changes");
+        assert_eq!(rows[1].title.as_str(), "Add as new note");
+        assert_eq!(
+            results[usize::from(rows[0].action) - 1],
+            LauncherAction::Save {
+                old: "buy milk".into(),
+                new: "buy oat milk".into()
+            }
         );
-        let LauncherAction::Delete(text) = &results[0] else {
-            panic!("expected a delete row");
-        };
-        assert_eq!(text, "milk tea");
-        assert!(store.delete(text));
-        assert_eq!(texts(&store), ["buy milk"]);
 
-        // A lone dash is ordinary text, so it can still be added.
-        let items = launcher_items(&store, "-", &mut results).unwrap();
+        // Saving keeps the note's place and time.
+        assert!(store.replace("buy milk", "buy oat milk"));
+        assert_eq!(texts(&store), ["call dentist", "buy oat milk"]);
+        assert_eq!(store.notes[1].created, Some(1));
+        // An unchanged or emptied edit saves nothing.
+        assert!(!store.replace("buy oat milk", "buy oat milk"));
+        assert!(!store.replace("buy oat milk", "   "));
+        // Saving as another note's text merges the two into the edited one.
+        assert!(store.replace("buy oat milk", "call dentist"));
+        assert_eq!(texts(&store), ["call dentist"]);
+        assert_eq!(store.notes[0].created, Some(1));
+
+        // An edit of a note that is gone falls back to adding.
+        let items = launcher_items(&store, "x", Some("missing"), &mut results).unwrap();
         assert_eq!(items.iter().next().unwrap().title.as_str(), "Add note");
     }
 
