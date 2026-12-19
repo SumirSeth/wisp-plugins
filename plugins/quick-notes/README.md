@@ -10,15 +10,14 @@ the newest note that matches.
 
 ## Dock
 
-The dock card shows the note you are looking at, with its age and position
-("2 min ago · 3 of 12"). A note glyph stands in for the image.
+The dock card shows the note you are looking at and its age.
 
 - Click the card to copy the shown note. The subtitle says "Copied" for a
   moment, then returns to the age.
 - Turn the mouse wheel over the card to flip through notes, newest to oldest
   and back. Both ends stop.
-- Hover for a card titled "Quick Notes": the notes around the shown one, each
-  with its age, a chevron on the shown note, and a final count line.
+- Hover to list the shown note and the ones after it, each with its age, and
+  how many more there are.
 - Right-click for Copy, Delete this note, and Clear all. Clear all asks for a
   second click ("Confirm clear all") within five seconds.
 - The Now tile shows the latest note; clicking it copies that note.
