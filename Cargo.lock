@@ -181,7 +181,7 @@ dependencies = [
 
 [[package]]
 name = "wisp-notes"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "windows",
  "wisp-plugin-api",
@@ -190,7 +190,7 @@ dependencies = [
 [[package]]
 name = "wisp-plugin-api"
 version = "0.1.0"
-source = "git+https://github.com/SumirSeth/wisp.git?rev=45b3f664436255171d66ad82458321ae11cec86b#45b3f664436255171d66ad82458321ae11cec86b"
+source = "git+https://github.com/SumirSeth/wisp.git?rev=cdaba63de7d5492226d5b4268ee35c970de24e5f#cdaba63de7d5492226d5b4268ee35c970de24e5f"
 
 [[package]]
 name = "wisp-system-monitor"

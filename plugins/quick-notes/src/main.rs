@@ -18,7 +18,7 @@ use windows::core::PWSTR;
 use wisp_plugin_api::{
     self as api, Action, ActionIcon, Badge, Button, Card, DockView, HoverCard, HoverRow, Icon,
     IconFormat, IconImage, ItemAction, LauncherItem, LauncherItems, Menu, MenuItem, Message, Route,
-    Section, SettingValue, Text, Then, Tile, TileIndex, TileState,
+    Section, SettingValue, Swipe, SwipeKind, Text, Then, Tile, TileIndex, TileState,
     lifecycle::{Plugin, PluginEvent},
 };
 
@@ -41,6 +41,9 @@ const COPY_LATEST: u16 = 1;
 const DELETE_LATEST: u16 = 2;
 const CLEAR_ALL: u16 = 3;
 const TILE_COPY: u16 = 4;
+/// Swipe toward newer notes, then older ones.
+const NEWER: u16 = 5;
+const OLDER: u16 = 6;
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -177,6 +180,7 @@ fn serve(
 ) -> Result<(), Failure> {
     let mut confirm = Confirm::default();
     let mut options = Options::default();
+    let mut browse = Browse::default();
     let mut published = Published::default();
     let mut results: Vec<LauncherAction> = Vec::new();
     // The note being edited in the launcher, by its text before the edit.
@@ -191,6 +195,7 @@ fn serve(
             store: &store,
             confirm: &confirm,
             options,
+            browse,
             now: Instant::now(),
             unix: unix(),
         },
@@ -210,6 +215,7 @@ fn serve(
                     store: &store,
                     confirm: &confirm,
                     options,
+                    browse,
                     now,
                     unix: now_unix,
                 },
@@ -254,10 +260,15 @@ fn serve(
                         COPY_LATEST => store
                             .latest()
                             .is_some_and(|note| copy_to_clipboard(&note.text)),
+                        NEWER => browse.newer(),
+                        OLDER => browse.older(store.notes.len()),
                         other => {
                             let (accepted, changed) =
                                 menu_click(other, &mut store, &mut confirm, now);
                             saved = changed;
+                            if changed {
+                                browse.clamp(store.notes.len());
+                            }
                             accepted
                         }
                     };
@@ -273,6 +284,7 @@ fn serve(
                         store: &store,
                         confirm: &confirm,
                         options,
+                        browse,
                         now,
                         unix: unix(),
                     },
@@ -323,11 +335,17 @@ fn serve(
                 let (accepted, changed) = match outcome {
                     Some(LauncherAction::Add(text)) => {
                         let added = store.add(text, unix());
+                        if added {
+                            browse = Browse::default();
+                        }
                         (added, added)
                     }
                     Some(LauncherAction::Copy(text)) => (copy_to_clipboard(text), false),
                     Some(LauncherAction::Delete(text)) => {
                         let deleted = store.delete(text);
+                        if deleted {
+                            browse.clamp(store.notes.len());
+                        }
                         if editing.as_deref() == Some(text.as_str()) {
                             editing = None;
                         }
@@ -340,6 +358,9 @@ fn serve(
                     Some(LauncherAction::Save { old, new }) => {
                         editing = None;
                         let saved = store.replace(old, new);
+                        if saved {
+                            browse.clamp(store.notes.len());
+                        }
                         (saved, saved)
                     }
                     None => (false, false),
@@ -355,6 +376,7 @@ fn serve(
                             store: &store,
                             confirm: &confirm,
                             options,
+                            browse,
                             now: Instant::now(),
                             unix: unix(),
                         },
@@ -371,6 +393,7 @@ fn serve(
                             store: &store,
                             confirm: &confirm,
                             options,
+                            browse,
                             now: Instant::now(),
                             unix: unix(),
                         },
@@ -400,11 +423,55 @@ struct Published {
     tile: Option<Tile>,
 }
 
+/// Where the dock card is browsing: 0 is the latest note.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Browse(usize);
+
+impl Browse {
+    /// Keeps the position on a note after the list shrinks or empties.
+    fn clamp(&mut self, notes: usize) {
+        self.0 = self.0.min(notes.saturating_sub(1));
+    }
+
+    /// The note at the position, if the list reaches it.
+    fn note(self, store: &Store) -> Option<&Note> {
+        store.notes.get(self.0)
+    }
+
+    /// Steps toward newer notes, reporting whether it moved.
+    fn newer(&mut self) -> bool {
+        let moved = self.0 > 0;
+        self.0 = self.0.saturating_sub(1);
+        moved
+    }
+
+    /// Steps toward older notes, reporting whether it moved.
+    fn older(&mut self, notes: usize) -> bool {
+        let moved = self.0 + 1 < notes;
+        if moved {
+            self.0 += 1;
+        }
+        moved
+    }
+
+    /// The swipe the card offers, only for the directions that have a note.
+    fn swipe(self, notes: usize) -> Option<Swipe> {
+        let previous = (self.0 > 0).then_some(NEWER);
+        let next = (self.0 + 1 < notes).then_some(OLDER);
+        (previous.is_some() || next.is_some()).then_some(Swipe {
+            previous,
+            next,
+            kind: SwipeKind::Items,
+        })
+    }
+}
+
 /// Everything the dock and hover card read at one moment.
 struct Ui<'a> {
     store: &'a Store,
     confirm: &'a Confirm,
     options: Options,
+    browse: Browse,
     now: Instant,
     unix: u64,
 }
@@ -467,9 +534,9 @@ fn dock_view(ui: &Ui<'_>) -> Result<DockView, api::Error> {
     Ok(view)
 }
 
-/// The latest note as a text-only card, or an invitation when there is none.
+/// The browsed note as a text-only card, or an invitation when there is none.
 fn note_card(ui: &Ui<'_>) -> Result<Card, api::Error> {
-    let (title, subtitle) = match ui.store.latest() {
+    let (title, subtitle) = match ui.browse.note(ui.store) {
         Some(note) => (
             clip(&note.text, api::MAX_TITLE),
             note.age(ui.unix).unwrap_or_default(),
@@ -484,7 +551,7 @@ fn note_card(ui: &Ui<'_>) -> Result<Card, api::Error> {
         icon: None,
         action: Some(Action::OpenLauncher),
         scroll: None,
-        swipe: None,
+        swipe: ui.browse.swipe(ui.store.notes.len()),
         graph: None,
         layout: api::CardLayout::Full,
         indicator: false,
@@ -1206,6 +1273,7 @@ mod tests {
             store,
             confirm,
             options,
+            browse: Browse::default(),
             now: Instant::now(),
             unix: 1_000,
         }
@@ -1527,6 +1595,70 @@ mod tests {
         assert_eq!(card.action, Some(Action::OpenLauncher));
         assert_eq!(view.menu.len(), 4);
         assert!(view.hover.is_some());
+    }
+
+    #[test]
+    fn browsing_steps_between_notes_and_stops_at_the_ends() {
+        let mut store = Store::load(None);
+        store.add("one", 1);
+        store.add("two", 2);
+        store.add("three", 3);
+        let mut browse = Browse::default();
+        assert_eq!(browse.note(&store).unwrap().text, "three");
+        assert!(browse.older(store.notes.len()));
+        assert_eq!(browse.note(&store).unwrap().text, "two");
+        assert!(browse.older(store.notes.len()));
+        assert_eq!(browse.note(&store).unwrap().text, "one");
+        assert!(!browse.older(store.notes.len()));
+        assert!(browse.newer());
+        assert_eq!(browse.note(&store).unwrap().text, "two");
+        browse.newer();
+        assert!(!browse.newer());
+        assert_eq!(browse.0, 0);
+    }
+
+    #[test]
+    fn browsing_clamps_after_deletes_and_an_empty_list() {
+        let mut browse = Browse(4);
+        browse.clamp(3);
+        assert_eq!(browse.0, 2);
+        browse.clamp(0);
+        assert_eq!(browse.0, 0);
+    }
+
+    #[test]
+    fn the_card_offers_only_the_swipes_that_have_a_note() {
+        let swipe = |previous, next| {
+            Some(Swipe {
+                previous,
+                next,
+                kind: SwipeKind::Items,
+            })
+        };
+        assert_eq!(Browse(0).swipe(0), None);
+        assert_eq!(Browse(0).swipe(1), None);
+        assert_eq!(Browse(0).swipe(2), swipe(None, Some(OLDER)));
+        assert_eq!(Browse(1).swipe(2), swipe(Some(NEWER), None));
+        assert_eq!(Browse(1).swipe(3), swipe(Some(NEWER), Some(OLDER)));
+    }
+
+    #[test]
+    fn the_note_card_shows_the_browsed_note() {
+        let mut store = Store::load(None);
+        store.add("first", 940);
+        store.add("second", 950);
+        let options = Options {
+            dock: DockMode::Note,
+            ..Options::default()
+        };
+        let confirm = Confirm::default();
+        let mut ui = ui_with(&store, &confirm, options);
+        ui.browse = Browse(1);
+        let view = dock_view(&ui).unwrap();
+        let card = view.card.as_ref().unwrap();
+        assert_eq!(card.title.as_str(), "first");
+        assert_eq!(card.subtitle.as_ref().unwrap().as_str(), "1 min ago");
+        assert_eq!(card.swipe.unwrap().previous, Some(NEWER));
     }
 
     #[test]

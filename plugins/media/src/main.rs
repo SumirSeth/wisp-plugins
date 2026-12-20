@@ -12,8 +12,8 @@ use std::time::Instant;
 use media_source::Picture;
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
 use wisp_plugin_api::{
-    self as api, Action, Art, Button, Buttons, Card, CardLayout, DockView, HoverCard, HoverRow, Icon,
-    Menu, MenuItem, Message, SettingValue, Swipe, Text,
+    self as api, Action, Art, Button, Buttons, Card, CardLayout, DockView, HoverCard, HoverRow,
+    Icon, Menu, MenuItem, Message, SettingValue, Swipe, SwipeKind, Text,
     lifecycle::{Plugin, PluginEvent},
 };
 
@@ -155,7 +155,10 @@ fn serve(
     write_message(&connection.reply(tick(), id, true)?, &mut pipe)?;
     let mut options = Options::default();
     let mut state = media.snapshot();
-    let mut current = state.clone().map(|state| view(state, options)).transpose()?;
+    let mut current = state
+        .clone()
+        .map(|state| view(state, options))
+        .transpose()?;
     write_message(&connection.view(current.clone())?, &mut pipe)?;
     while let Ok(event) = events.recv() {
         if matches!(event, Event::Disconnected) {
@@ -163,7 +166,10 @@ fn serve(
         }
         if changed.swap(false, Ordering::AcqRel) {
             state = media.snapshot();
-            let next = state.clone().map(|state| view(state, options)).transpose()?;
+            let next = state
+                .clone()
+                .map(|state| view(state, options))
+                .transpose()?;
             if next != current {
                 write_message(&connection.view(next.clone())?, &mut pipe)?;
                 current = next;
@@ -189,7 +195,10 @@ fn serve(
                 }
                 PluginEvent::Settings(settings) => {
                     if options.apply(&settings) {
-                        let next = state.clone().map(|state| view(state, options)).transpose()?;
+                        let next = state
+                            .clone()
+                            .map(|state| view(state, options))
+                            .transpose()?;
                         if next != current {
                             write_message(&connection.view(next.clone())?, &mut pipe)?;
                             current = next;
@@ -262,7 +271,12 @@ fn view(state: media_source::State, options: Options) -> Result<DockView, api::E
     };
     let mut menu = Menu::default();
     if compact {
-        menu.push(menu_item("Previous", Icon::Previous, PREVIOUS, state.can_previous)?)?;
+        menu.push(menu_item(
+            "Previous",
+            Icon::Previous,
+            PREVIOUS,
+            state.can_previous,
+        )?)?;
         menu.push(menu_item("Next", Icon::Next, NEXT, state.can_next)?)?;
         menu.push(MenuItem::Separator)?;
     }
@@ -308,12 +322,7 @@ fn view(state: media_source::State, options: Options) -> Result<DockView, api::E
     Ok(view)
 }
 
-fn menu_item(
-    label: &str,
-    icon: Icon,
-    action: u16,
-    enabled: bool,
-) -> Result<MenuItem, api::Error> {
+fn menu_item(label: &str, icon: Icon, action: u16, enabled: bool) -> Result<MenuItem, api::Error> {
     Ok(MenuItem::Item {
         label: Text::new(label)?,
         icon: Some(icon),
@@ -328,6 +337,7 @@ fn compact_swipe(state: &media_source::State) -> Option<Swipe> {
     let swipe = Swipe {
         previous: state.can_previous.then_some(PREVIOUS),
         next: state.can_next.then_some(NEXT),
+        kind: SwipeKind::Tracks,
     };
     (swipe.previous.is_some() || swipe.next.is_some()).then_some(swipe)
 }
@@ -368,12 +378,16 @@ mod tests {
         let mut options = Options::default();
         assert_eq!(options.layout, Layout::Full);
         let mut settings = api::Settings::default();
-        settings.push("layout", SettingValue::text("compact").unwrap()).unwrap();
+        settings
+            .push("layout", SettingValue::text("compact").unwrap())
+            .unwrap();
         assert!(options.apply(&settings));
         assert_eq!(options.layout, Layout::Compact);
         assert!(!options.apply(&settings));
         let mut settings = api::Settings::default();
-        settings.push("layout", SettingValue::text("full").unwrap()).unwrap();
+        settings
+            .push("layout", SettingValue::text("full").unwrap())
+            .unwrap();
         assert!(options.apply(&settings));
         assert_eq!(options.layout, Layout::Full);
     }
@@ -381,7 +395,13 @@ mod tests {
     #[test]
     fn compact_view_is_one_slot_with_toggle_and_menu_track_controls() {
         let state = fixture();
-        let compact = view(state.clone(), Options { layout: Layout::Compact }).unwrap();
+        let compact = view(
+            state.clone(),
+            Options {
+                layout: Layout::Compact,
+            },
+        )
+        .unwrap();
         let card = compact.card.as_ref().unwrap();
         assert_eq!(card.layout, CardLayout::Compact);
         assert!(card.indicator);
@@ -392,6 +412,7 @@ mod tests {
             Some(Swipe {
                 previous: Some(PREVIOUS),
                 next: Some(NEXT),
+                kind: SwipeKind::Tracks,
             })
         );
         assert!(compact.buttons().is_empty());
@@ -415,7 +436,13 @@ mod tests {
 
         let mut paused = state.clone();
         paused.playing = false;
-        let paused = view(paused, Options { layout: Layout::Compact }).unwrap();
+        let paused = view(
+            paused,
+            Options {
+                layout: Layout::Compact,
+            },
+        )
+        .unwrap();
         let card = paused.card.as_ref().unwrap();
         assert!(!card.indicator);
         assert_eq!(card.action, Some(Action::Plugin(PLAY)));
@@ -424,7 +451,13 @@ mod tests {
         blocked.can_toggle = false;
         blocked.can_next = false;
         blocked.can_previous = false;
-        let blocked = view(blocked, Options { layout: Layout::Compact }).unwrap();
+        let blocked = view(
+            blocked,
+            Options {
+                layout: Layout::Compact,
+            },
+        )
+        .unwrap();
         assert_eq!(blocked.card.as_ref().unwrap().action, None);
         assert_eq!(blocked.card.as_ref().unwrap().swipe, None);
         let items: Vec<_> = blocked.menu.iter().collect();
@@ -455,6 +488,7 @@ mod tests {
             Some(Swipe {
                 previous: Some(PREVIOUS),
                 next: Some(NEXT),
+                kind: SwipeKind::Tracks,
             })
         );
         let mut blocked = state;
@@ -464,6 +498,7 @@ mod tests {
             Some(Swipe {
                 previous: None,
                 next: Some(NEXT),
+                kind: SwipeKind::Tracks,
             })
         );
         blocked.can_next = false;
@@ -494,7 +529,10 @@ mod tests {
         fake.album.clear();
         fake.position_ms = 300_000;
         fake.playing = false;
-        let paused = view(fake.clone(), Options::default()).unwrap().hover.unwrap();
+        let paused = view(fake.clone(), Options::default())
+            .unwrap()
+            .hover
+            .unwrap();
         let rows: Vec<_> = paused.rows().collect();
         assert_eq!(rows.len(), 2);
         assert!(matches!(rows[0], HoverRow::Line { text } if text.as_str() == "Artist name"));
@@ -509,6 +547,14 @@ mod tests {
 
         fake.artist.clear();
         fake.duration_ms = 0;
-        assert_eq!(view(fake, Options::default()).unwrap().hover.unwrap().rows().len(), 0);
+        assert_eq!(
+            view(fake, Options::default())
+                .unwrap()
+                .hover
+                .unwrap()
+                .rows()
+                .len(),
+            0
+        );
     }
 }

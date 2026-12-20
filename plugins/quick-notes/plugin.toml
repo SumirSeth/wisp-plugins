@@ -1,5 +1,5 @@
 id = "notes@wisp"
-version = "0.5.0"
+version = "0.6.0"
 api = "0.1"
 name = "Quick Notes"
 description = "Capture a thought without leaving what you are doing."

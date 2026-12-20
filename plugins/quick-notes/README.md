@@ -14,6 +14,9 @@ The dock shows one Quick Notes button. A count badge appears when you have
 notes.
 
 - Click the button to open the launcher in note mode, ready to type.
+- In Latest note mode, drag the note card sideways to browse older and newer
+  notes. A chevron shows the side the next note comes from; the card's title and
+  age follow. Clicking the card still opens the launcher.
 - Hover to list the newest notes with their ages, and how many more there are.
 - Right-click for Copy latest, Delete latest, and Clear all. Clear all asks for
   a second click ("Confirm clear all") within five seconds.
