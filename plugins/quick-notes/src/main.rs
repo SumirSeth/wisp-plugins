@@ -477,6 +477,7 @@ fn note_card(ui: &Ui<'_>) -> Result<Card, api::Error> {
         icon: None,
         action: Some(Action::OpenLauncher),
         scroll: None,
+        swipe: None,
         graph: None,
         layout: api::CardLayout::Full,
         indicator: false,

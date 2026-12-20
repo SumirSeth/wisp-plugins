@@ -13,7 +13,7 @@ use media_source::Picture;
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
 use wisp_plugin_api::{
     self as api, Action, Art, Button, Buttons, Card, CardLayout, DockView, HoverCard, HoverRow, Icon,
-    Menu, MenuItem, Message, SettingValue, Text,
+    Menu, MenuItem, Message, SettingValue, Swipe, Text,
     lifecycle::{Plugin, PluginEvent},
 };
 
@@ -22,7 +22,6 @@ const PLAY: u16 = 1;
 const PAUSE: u16 = 2;
 const PREVIOUS: u16 = 3;
 const NEXT: u16 = 4;
-const SCROLL: u16 = 5;
 
 /// The dock's shape, from the `layout` setting.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -188,25 +187,6 @@ fn serve(
                             .is_some_and(|action| media.action(action).unwrap_or(false));
                     write_message(&connection.reply(tick(), id, accepted)?, &mut pipe)?;
                 }
-                PluginEvent::Scroll {
-                    id,
-                    action,
-                    notches,
-                    current: fresh,
-                    ..
-                } => {
-                    let offered = fresh
-                        && action == SCROLL
-                        && current
-                            .as_ref()
-                            .is_some_and(|view| view.scroll_at(0) == Some(SCROLL));
-                    let accepted = offered
-                        && state
-                            .as_ref()
-                            .and_then(|state| scroll_action(state, notches.get()))
-                            .is_some_and(|action| media.action(action).unwrap_or(false));
-                    write_message(&connection.reply(tick(), id, accepted)?, &mut pipe)?;
-                }
                 PluginEvent::Settings(settings) => {
                     if options.apply(&settings) {
                         let next = state.clone().map(|state| view(state, options)).transpose()?;
@@ -270,7 +250,8 @@ fn view(state: media_source::State, options: Options) -> Result<DockView, api::E
         } else {
             Some(Action::OpenNow)
         },
-        scroll: Some(SCROLL),
+        scroll: None,
+        swipe: if compact { compact_swipe(&state) } else { None },
         graph: None,
         layout: if compact {
             CardLayout::Compact
@@ -342,14 +323,13 @@ fn menu_item(
     })
 }
 
-fn scroll_action(state: &media_source::State, notches: i16) -> Option<media_source::Action> {
-    if notches < 0 {
-        state.can_next.then_some(media_source::Action::Next)
-    } else if notches > 0 {
-        state.can_previous.then_some(media_source::Action::Previous)
-    } else {
-        None
-    }
+/// The skips a compact card offers, only for the actions the session allows.
+fn compact_swipe(state: &media_source::State) -> Option<Swipe> {
+    let swipe = Swipe {
+        previous: state.can_previous.then_some(PREVIOUS),
+        next: state.can_next.then_some(NEXT),
+    };
+    (swipe.previous.is_some() || swipe.next.is_some()).then_some(swipe)
 }
 
 fn action_from_id(id: u16) -> Option<media_source::Action> {
@@ -406,9 +386,16 @@ mod tests {
         assert_eq!(card.layout, CardLayout::Compact);
         assert!(card.indicator);
         assert_eq!(card.action, Some(Action::Plugin(PAUSE)));
-        assert_eq!(card.scroll, Some(SCROLL));
+        assert_eq!(card.scroll, None);
+        assert_eq!(
+            card.swipe,
+            Some(Swipe {
+                previous: Some(PREVIOUS),
+                next: Some(NEXT),
+            })
+        );
         assert!(compact.buttons().is_empty());
-        assert_eq!(compact.scroll_at(0), Some(SCROLL));
+        assert_eq!(compact.scroll_at(0), None);
         assert!(compact.has_action(Action::Plugin(PAUSE)));
         let items: Vec<_> = compact.menu.iter().collect();
         assert_eq!(items.len(), 4);
@@ -436,39 +423,51 @@ mod tests {
         let mut blocked = state;
         blocked.can_toggle = false;
         blocked.can_next = false;
+        blocked.can_previous = false;
         let blocked = view(blocked, Options { layout: Layout::Compact }).unwrap();
         assert_eq!(blocked.card.as_ref().unwrap().action, None);
+        assert_eq!(blocked.card.as_ref().unwrap().swipe, None);
         let items: Vec<_> = blocked.menu.iter().collect();
         assert!(matches!(items[1], MenuItem::Item { disabled: true, .. }));
         assert_eq!(items[1].action(), None);
     }
 
     #[test]
-    fn full_view_keeps_three_buttons_and_scrolls_its_card() {
+    fn full_view_keeps_three_buttons_without_a_wheel_action() {
         let view = view(fixture(), Options::default()).unwrap();
         let card = view.card.as_ref().unwrap();
         assert_eq!(card.layout, CardLayout::Full);
         assert!(!card.indicator);
         assert_eq!(card.action, Some(Action::OpenNow));
-        assert_eq!(card.scroll, Some(SCROLL));
+        assert_eq!(card.scroll, None);
+        assert_eq!(card.swipe, None);
         assert_eq!(view.buttons().len(), 3);
         assert_eq!(view.action_at(0), Some(Action::OpenNow));
-        assert_eq!(view.scroll_at(0), Some(SCROLL));
+        assert_eq!(view.scroll_at(0), None);
         assert_eq!(view.menu.iter().len(), 1);
     }
 
     #[test]
-    fn scroll_skips_tracks_in_the_wheel_direction() {
-        use media_source::Action;
+    fn compact_swipe_offers_only_allowed_actions() {
         let state = fixture();
-        assert_eq!(scroll_action(&state, -1), Some(Action::Next));
-        assert_eq!(scroll_action(&state, 2), Some(Action::Previous));
-        assert_eq!(scroll_action(&state, 0), None);
+        assert_eq!(
+            compact_swipe(&state),
+            Some(Swipe {
+                previous: Some(PREVIOUS),
+                next: Some(NEXT),
+            })
+        );
         let mut blocked = state;
-        blocked.can_next = false;
         blocked.can_previous = false;
-        assert_eq!(scroll_action(&blocked, -1), None);
-        assert_eq!(scroll_action(&blocked, 1), None);
+        assert_eq!(
+            compact_swipe(&blocked),
+            Some(Swipe {
+                previous: None,
+                next: Some(NEXT),
+            })
+        );
+        blocked.can_next = false;
+        assert_eq!(compact_swipe(&blocked), None);
     }
 
     #[test]

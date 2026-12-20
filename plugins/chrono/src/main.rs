@@ -278,6 +278,7 @@ impl App {
             icon: None,
             action: Some(Action::Plugin(CYCLE)),
             scroll: Some(CYCLE),
+            swipe: None,
             graph: None,
             layout: api::CardLayout::Full,
             indicator: false,

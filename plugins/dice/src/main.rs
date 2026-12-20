@@ -448,6 +448,7 @@ impl Bag {
             icon: None,
             action: Some(Action::Plugin(ROLL)),
             scroll: None,
+            swipe: None,
             graph: None,
             layout: api::CardLayout::Full,
             indicator: false,

@@ -173,7 +173,7 @@ dependencies = [
 
 [[package]]
 name = "wisp-media"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "windows",
  "wisp-plugin-api",
@@ -190,7 +190,7 @@ dependencies = [
 [[package]]
 name = "wisp-plugin-api"
 version = "0.1.0"
-source = "git+https://github.com/SumirSeth/wisp.git?rev=1e24481beee3a8588eaa0a2b67f266a34383b979#1e24481beee3a8588eaa0a2b67f266a34383b979"
+source = "git+https://github.com/SumirSeth/wisp.git?rev=45b3f664436255171d66ad82458321ae11cec86b#45b3f664436255171d66ad82458321ae11cec86b"
 
 [[package]]
 name = "wisp-system-monitor"
