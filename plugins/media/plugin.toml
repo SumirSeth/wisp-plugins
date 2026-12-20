@@ -1,5 +1,5 @@
 id = "media@wisp"
-version = "0.3.2"
+version = "0.4.0"
 api = "0.1"
 name = "Media"
 description = "What's playing, with art and controls, in the dock."
@@ -10,3 +10,10 @@ executable = "wisp-media.exe"
 [[section]]
 id = "main"
 name = "Media"
+
+[[setting]]
+key = "layout"
+label = "Layout"
+type = "choice"
+default = "full"
+choices = [{ value = "full", label = "Full" }, { value = "compact", label = "Compact" }]

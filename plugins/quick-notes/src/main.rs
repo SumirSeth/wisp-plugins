@@ -478,6 +478,8 @@ fn note_card(ui: &Ui<'_>) -> Result<Card, api::Error> {
         action: Some(Action::OpenLauncher),
         scroll: None,
         graph: None,
+        layout: api::CardLayout::Full,
+        indicator: false,
     })
 }
 

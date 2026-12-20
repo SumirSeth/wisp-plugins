@@ -12,8 +12,8 @@ use std::time::Instant;
 use media_source::Picture;
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
 use wisp_plugin_api::{
-    self as api, Action, Art, Button, Buttons, Card, DockView, HoverCard, HoverRow, Icon, Menu,
-    MenuItem, Message, Text,
+    self as api, Action, Art, Button, Buttons, Card, CardLayout, DockView, HoverCard, HoverRow, Icon,
+    Menu, MenuItem, Message, SettingValue, Text,
     lifecycle::{Plugin, PluginEvent},
 };
 
@@ -22,6 +22,38 @@ const PLAY: u16 = 1;
 const PAUSE: u16 = 2;
 const PREVIOUS: u16 = 3;
 const NEXT: u16 = 4;
+const SCROLL: u16 = 5;
+
+/// The dock's shape, from the `layout` setting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Layout {
+    #[default]
+    Full,
+    Compact,
+}
+
+/// User settings, applied as snapshots from Wisp.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Options {
+    layout: Layout,
+}
+
+impl Options {
+    /// Applies a full snapshot, reporting whether anything changed.
+    fn apply(&mut self, settings: &api::Settings) -> bool {
+        let before = *self;
+        for (key, value) in settings.iter() {
+            if let ("layout", SettingValue::Text(choice)) = (key, value) {
+                self.layout = if choice.as_str() == "compact" {
+                    Layout::Compact
+                } else {
+                    Layout::Full
+                };
+            }
+        }
+        *self != before
+    }
+}
 
 #[allow(clippy::large_enum_variant)] // The input queue has a fixed capacity.
 enum Event {
@@ -122,14 +154,17 @@ fn serve(
         }
     })?;
     write_message(&connection.reply(tick(), id, true)?, &mut pipe)?;
-    let mut current = media.snapshot().map(view).transpose()?;
+    let mut options = Options::default();
+    let mut state = media.snapshot();
+    let mut current = state.clone().map(|state| view(state, options)).transpose()?;
     write_message(&connection.view(current.clone())?, &mut pipe)?;
     while let Ok(event) = events.recv() {
         if matches!(event, Event::Disconnected) {
             break;
         }
         if changed.swap(false, Ordering::AcqRel) {
-            let next = media.snapshot().map(view).transpose()?;
+            state = media.snapshot();
+            let next = state.clone().map(|state| view(state, options)).transpose()?;
             if next != current {
                 write_message(&connection.view(next.clone())?, &mut pipe)?;
                 current = next;
@@ -137,25 +172,53 @@ fn serve(
         }
         if let Event::Request(request) = event {
             let now = tick();
-            let (id, action, fresh) =
-                match connection.received(now, now.saturating_add(2_000), ID, request)? {
-                    PluginEvent::Activate {
-                        id,
-                        action,
-                        current,
-                        ..
-                    } => (id, action, current),
-                    PluginEvent::Environment(_) | PluginEvent::Settings(_) => continue,
-                    _ => return Err("Unexpected Wisp plugin request".into()),
-                };
-            let offered = fresh
-                && current
-                    .as_ref()
-                    .is_some_and(|view| view.has_action(Action::Plugin(action)));
-            let accepted = offered
-                && action_from_id(action)
-                    .is_some_and(|action| media.action(action).unwrap_or(false));
-            write_message(&connection.reply(tick(), id, accepted)?, &mut pipe)?;
+            match connection.received(now, now.saturating_add(2_000), ID, request)? {
+                PluginEvent::Activate {
+                    id,
+                    action,
+                    current: fresh,
+                    ..
+                } => {
+                    let offered = fresh
+                        && current
+                            .as_ref()
+                            .is_some_and(|view| view.has_action(Action::Plugin(action)));
+                    let accepted = offered
+                        && action_from_id(action)
+                            .is_some_and(|action| media.action(action).unwrap_or(false));
+                    write_message(&connection.reply(tick(), id, accepted)?, &mut pipe)?;
+                }
+                PluginEvent::Scroll {
+                    id,
+                    action,
+                    notches,
+                    current: fresh,
+                    ..
+                } => {
+                    let offered = fresh
+                        && action == SCROLL
+                        && current
+                            .as_ref()
+                            .is_some_and(|view| view.scroll_at(0) == Some(SCROLL));
+                    let accepted = offered
+                        && state
+                            .as_ref()
+                            .and_then(|state| scroll_action(state, notches.get()))
+                            .is_some_and(|action| media.action(action).unwrap_or(false));
+                    write_message(&connection.reply(tick(), id, accepted)?, &mut pipe)?;
+                }
+                PluginEvent::Settings(settings) => {
+                    if options.apply(&settings) {
+                        let next = state.clone().map(|state| view(state, options)).transpose()?;
+                        if next != current {
+                            write_message(&connection.view(next.clone())?, &mut pipe)?;
+                            current = next;
+                        }
+                    }
+                }
+                PluginEvent::Environment(_) => {}
+                _ => return Err("Unexpected Wisp plugin request".into()),
+            }
         }
     }
     Ok(())
@@ -167,7 +230,7 @@ fn text(value: &str, max: usize) -> String {
     clean.trim().to_owned()
 }
 
-fn view(state: media_source::State) -> Result<DockView, api::Error> {
+fn view(state: media_source::State, options: Options) -> Result<DockView, api::Error> {
     let (title, artist) = (
         text(&state.title, api::MAX_TITLE),
         text(&state.artist, api::MAX_TITLE),
@@ -183,28 +246,46 @@ fn view(state: media_source::State) -> Result<DockView, api::Error> {
         (Err(_), Ok(artist)) => (artist, None),
         (Err(_), Err(_)) => (Text::new("Now playing")?, None),
     };
-    let (icon, action) = if state.playing {
+    let (icon, toggle) = if state.playing {
         (Icon::Pause, PAUSE)
     } else {
         (Icon::Play, PLAY)
     };
-    let mut buttons = Buttons::default();
-    for (icon, action, allowed) in [
-        (Icon::Previous, PREVIOUS, state.can_previous),
-        (icon, action, state.can_toggle),
-        (Icon::Next, NEXT, state.can_next),
-    ] {
-        buttons.push(Button {
-            icon,
-            action: allowed.then_some(Action::Plugin(action)),
-            scroll: None,
-            badge: None,
-            graph: None,
-        })?;
-    }
+    let compact = options.layout == Layout::Compact;
+    let card = Card {
+        title,
+        subtitle,
+        // A logo in place of art is often the browser's, not the site's, so
+        // the card shows its music note instead of either.
+        app: (state.picture != Some(Picture::Logo))
+            .then(|| Text::optional(&text(&state.app_id, api::MAX_APP_ID)))
+            .flatten(),
+        art: match &state.picture {
+            Some(Picture::Art(rgb)) => Art::new(media_source::ART as usize, rgb).ok(),
+            _ => None,
+        },
+        icon: None,
+        action: if compact {
+            state.can_toggle.then_some(Action::Plugin(toggle))
+        } else {
+            Some(Action::OpenNow)
+        },
+        scroll: Some(SCROLL),
+        graph: None,
+        layout: if compact {
+            CardLayout::Compact
+        } else {
+            CardLayout::Full
+        },
+        indicator: compact && state.playing,
+    };
     let mut menu = Menu::default();
+    if compact {
+        menu.push(menu_item("Previous", Icon::Previous, PREVIOUS, state.can_previous)?)?;
+        menu.push(menu_item("Next", Icon::Next, NEXT, state.can_next)?)?;
+        menu.push(MenuItem::Separator)?;
+    }
     menu.push(MenuItem::default())?;
-    let mut view = DockView::new(Text::new(&text(&tooltip, api::MAX_TOOLTIP))?, buttons, menu)?;
     let hover_title =
         Text::new(&text(&state.title, api::MAX_LABEL)).or_else(|_| Text::new("Now playing"))?;
     let mut hover = HoverCard::new(hover_title);
@@ -220,25 +301,55 @@ fn view(state: media_source::State) -> Result<DockView, api::Error> {
             playing: state.playing,
         })?;
     }
+    let tooltip = Text::new(&text(&tooltip, api::MAX_TOOLTIP))?;
+    let mut view = if compact {
+        DockView::card_only(tooltip, card, menu)
+    } else {
+        let mut buttons = Buttons::default();
+        for (icon, action, allowed) in [
+            (Icon::Previous, PREVIOUS, state.can_previous),
+            (icon, toggle, state.can_toggle),
+            (Icon::Next, NEXT, state.can_next),
+        ] {
+            buttons.push(Button {
+                icon,
+                action: allowed.then_some(Action::Plugin(action)),
+                scroll: None,
+                badge: None,
+                graph: None,
+            })?;
+        }
+        let mut view = DockView::new(tooltip, buttons, menu)?;
+        view.card = Some(card);
+        view
+    };
     view.hover = Some(hover);
-    view.card = Some(Card {
-        title,
-        subtitle,
-        // A logo in place of art is often the browser's, not the site's, so
-        // the card shows its music note instead of either.
-        app: (state.picture != Some(Picture::Logo))
-            .then(|| Text::optional(&text(&state.app_id, api::MAX_APP_ID)))
-            .flatten(),
-        art: match &state.picture {
-            Some(Picture::Art(rgb)) => Art::new(media_source::ART as usize, rgb).ok(),
-            _ => None,
-        },
-        icon: None,
-        action: Some(Action::OpenNow),
-        scroll: None,
-        graph: None,
-    });
     Ok(view)
+}
+
+fn menu_item(
+    label: &str,
+    icon: Icon,
+    action: u16,
+    enabled: bool,
+) -> Result<MenuItem, api::Error> {
+    Ok(MenuItem::Item {
+        label: Text::new(label)?,
+        icon: Some(icon),
+        action: Action::Plugin(action),
+        checked: false,
+        disabled: !enabled,
+    })
+}
+
+fn scroll_action(state: &media_source::State, notches: i16) -> Option<media_source::Action> {
+    if notches < 0 {
+        state.can_next.then_some(media_source::Action::Next)
+    } else if notches > 0 {
+        state.can_previous.then_some(media_source::Action::Previous)
+    } else {
+        None
+    }
 }
 
 fn action_from_id(id: u16) -> Option<media_source::Action> {
@@ -256,9 +367,8 @@ fn action_from_id(id: u16) -> Option<media_source::Action> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn hover_shows_track_metadata_and_optional_timeline() {
-        let mut fake = media_source::State {
+    fn fixture() -> media_source::State {
+        media_source::State {
             title: "Track".into(),
             artist: "Artist name".into(),
             album: "Album name".into(),
@@ -270,8 +380,101 @@ mod tests {
             can_next: true,
             can_previous: true,
             picture: None,
-        };
-        let first = view(fake.clone()).unwrap();
+        }
+    }
+
+    #[test]
+    fn options_apply_snapshots() {
+        let mut options = Options::default();
+        assert_eq!(options.layout, Layout::Full);
+        let mut settings = api::Settings::default();
+        settings.push("layout", SettingValue::text("compact").unwrap()).unwrap();
+        assert!(options.apply(&settings));
+        assert_eq!(options.layout, Layout::Compact);
+        assert!(!options.apply(&settings));
+        let mut settings = api::Settings::default();
+        settings.push("layout", SettingValue::text("full").unwrap()).unwrap();
+        assert!(options.apply(&settings));
+        assert_eq!(options.layout, Layout::Full);
+    }
+
+    #[test]
+    fn compact_view_is_one_slot_with_toggle_and_menu_track_controls() {
+        let state = fixture();
+        let compact = view(state.clone(), Options { layout: Layout::Compact }).unwrap();
+        let card = compact.card.as_ref().unwrap();
+        assert_eq!(card.layout, CardLayout::Compact);
+        assert!(card.indicator);
+        assert_eq!(card.action, Some(Action::Plugin(PAUSE)));
+        assert_eq!(card.scroll, Some(SCROLL));
+        assert!(compact.buttons().is_empty());
+        assert_eq!(compact.scroll_at(0), Some(SCROLL));
+        assert!(compact.has_action(Action::Plugin(PAUSE)));
+        let items: Vec<_> = compact.menu.iter().collect();
+        assert_eq!(items.len(), 4);
+        assert!(matches!(
+            items[0],
+            MenuItem::Item { label, icon: Some(Icon::Previous), action: Action::Plugin(PREVIOUS), disabled: false, .. }
+                if label.as_str() == "Previous"
+        ));
+        assert!(matches!(
+            items[1],
+            MenuItem::Item { label, icon: Some(Icon::Next), action: Action::Plugin(NEXT), disabled: false, .. }
+                if label.as_str() == "Next"
+        ));
+        assert!(matches!(items[2], MenuItem::Separator));
+        assert!(items[3].action() == Some(Action::OpenNow));
+        assert!(compact.hover.is_some());
+
+        let mut paused = state.clone();
+        paused.playing = false;
+        let paused = view(paused, Options { layout: Layout::Compact }).unwrap();
+        let card = paused.card.as_ref().unwrap();
+        assert!(!card.indicator);
+        assert_eq!(card.action, Some(Action::Plugin(PLAY)));
+
+        let mut blocked = state;
+        blocked.can_toggle = false;
+        blocked.can_next = false;
+        let blocked = view(blocked, Options { layout: Layout::Compact }).unwrap();
+        assert_eq!(blocked.card.as_ref().unwrap().action, None);
+        let items: Vec<_> = blocked.menu.iter().collect();
+        assert!(matches!(items[1], MenuItem::Item { disabled: true, .. }));
+        assert_eq!(items[1].action(), None);
+    }
+
+    #[test]
+    fn full_view_keeps_three_buttons_and_scrolls_its_card() {
+        let view = view(fixture(), Options::default()).unwrap();
+        let card = view.card.as_ref().unwrap();
+        assert_eq!(card.layout, CardLayout::Full);
+        assert!(!card.indicator);
+        assert_eq!(card.action, Some(Action::OpenNow));
+        assert_eq!(card.scroll, Some(SCROLL));
+        assert_eq!(view.buttons().len(), 3);
+        assert_eq!(view.action_at(0), Some(Action::OpenNow));
+        assert_eq!(view.scroll_at(0), Some(SCROLL));
+        assert_eq!(view.menu.iter().len(), 1);
+    }
+
+    #[test]
+    fn scroll_skips_tracks_in_the_wheel_direction() {
+        use media_source::Action;
+        let state = fixture();
+        assert_eq!(scroll_action(&state, -1), Some(Action::Next));
+        assert_eq!(scroll_action(&state, 2), Some(Action::Previous));
+        assert_eq!(scroll_action(&state, 0), None);
+        let mut blocked = state;
+        blocked.can_next = false;
+        blocked.can_previous = false;
+        assert_eq!(scroll_action(&blocked, -1), None);
+        assert_eq!(scroll_action(&blocked, 1), None);
+    }
+
+    #[test]
+    fn hover_shows_track_metadata_and_optional_timeline() {
+        let mut fake = fixture();
+        let first = view(fake.clone(), Options::default()).unwrap();
         let card = first.hover.unwrap();
         assert_eq!(card.title.as_str(), "Track");
         let mut rows = card.rows();
@@ -292,7 +495,7 @@ mod tests {
         fake.album.clear();
         fake.position_ms = 300_000;
         fake.playing = false;
-        let paused = view(fake.clone()).unwrap().hover.unwrap();
+        let paused = view(fake.clone(), Options::default()).unwrap().hover.unwrap();
         let rows: Vec<_> = paused.rows().collect();
         assert_eq!(rows.len(), 2);
         assert!(matches!(rows[0], HoverRow::Line { text } if text.as_str() == "Artist name"));
@@ -307,6 +510,6 @@ mod tests {
 
         fake.artist.clear();
         fake.duration_ms = 0;
-        assert_eq!(view(fake).unwrap().hover.unwrap().rows().len(), 0);
+        assert_eq!(view(fake, Options::default()).unwrap().hover.unwrap().rows().len(), 0);
     }
 }

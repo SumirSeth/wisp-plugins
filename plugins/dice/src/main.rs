@@ -449,6 +449,8 @@ impl Bag {
             action: Some(Action::Plugin(ROLL)),
             scroll: None,
             graph: None,
+            layout: api::CardLayout::Full,
+            indicator: false,
         });
         let mut hover = HoverCard::new(Text::new("Dice Bag")?);
         hover.push(HoverRow::Text {
