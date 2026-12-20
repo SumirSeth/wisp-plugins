@@ -30,6 +30,8 @@ const MAX_NOTE: usize = 256;
 const DATA_FILE: &str = "notes.txt";
 /// How long "Confirm clear all" stays armed.
 const CONFIRM: Duration = Duration::from_secs(5);
+/// The longest wait between age checks, in seconds.
+const AGE_RECHECK: u64 = 60;
 /// Notes the hover card lists, leaving one row for the footer.
 const HOVER_NOTES: usize = api::MAX_HOVER_ROWS - 1;
 /// Clipboard format 13, CF_UNICODETEXT.
@@ -194,10 +196,12 @@ fn serve(
         },
     )?;
     save(&mut store);
+    // A deadline that passed: the views may have changed with the clock.
+    let mut woke = false;
     loop {
         let now = Instant::now();
         let now_unix = unix();
-        if confirm.expire(now) {
+        if confirm.expire(now) || std::mem::take(&mut woke) {
             publish(
                 &mut pipe,
                 connection,
@@ -222,7 +226,10 @@ fn serve(
             Some(until) => {
                 match requests.recv_timeout(until.saturating_duration_since(Instant::now())) {
                     Ok(message) => message,
-                    Err(RecvTimeoutError::Timeout) => continue,
+                    Err(RecvTimeoutError::Timeout) => {
+                        woke = true;
+                        continue;
+                    }
                     Err(RecvTimeoutError::Disconnected) => break,
                 }
             }
@@ -677,7 +684,9 @@ fn age_deadline(now: Instant, unix: u64, store: &Store, options: Options) -> Opt
         .filter_map(|note| note.created)
         .filter_map(|created| next_age_change(unix, created))
         .min()
-        .map(|seconds| now + Duration::from_secs(seconds))
+        // Check at least each minute, so a sleep or a clock change does not
+        // leave an age stale for an hour. Publishing skips unchanged views.
+        .map(|seconds| now + Duration::from_secs(seconds.min(AGE_RECHECK)))
 }
 
 // --- Launcher ---------------------------------------------------------------
