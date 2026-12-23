@@ -1,6 +1,6 @@
 # Listing a plugin in the Wisp store
 
-Wisp's Settings › Plugins page lists every plugin in [`index.toml`](index.toml).
+**Settings → Plugins** in Wisp lists every plugin in [`index.toml`](index.toml).
 Plugins made by Wisp are official. Anyone can list their own plugin; it shows
 with an "Unofficial" tag, and Wisp asks before installing it.
 
@@ -52,8 +52,9 @@ Get a file's SHA-256 with `Get-FileHash <file>` in PowerShell or `sha256sum <fil
 
 Limits: `name` and `author` at most 40 bytes, `description` at most 120, all on
 one line; 1 to 16 files of at most 32 MiB each; plain file names with no
-folders. The icon is a square PNG, 16 to 256 pixels, of at most 64 KiB. The preview is
-a PNG of at most 256 KiB.
+folders. The icon is a square PNG, 16 to 256 pixels, of at most 64 KiB. The
+preview is a PNG of 840 by 300 pixels and at most 256 KiB. Wisp skips a listing
+that breaks a rule and shows the rest.
 
 The pull request's checks download every file and compare its SHA-256, and
 check that `plugin.toml` has the same `id`, `api`, `name` and `description` as
@@ -76,3 +77,30 @@ Wisp installs a plugin only if every file matches its SHA-256 in the index.
 Installing doesn't run it; it runs once the user turns it on. Wisp does not review what an
 unofficial plugin does. Listings that mislead users or harm their computers are
 removed.
+
+## Changing an official plugin
+
+Open a pull request with the change. Build and try it first:
+
+```powershell
+.\tools\build.ps1 media
+```
+
+This writes the package to `dist\media@wisp`. The checks run
+`cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`
+and `cargo test --workspace`.
+
+## Releasing an official plugin
+
+For maintainers. Set the version in the plugin's `plugin.toml`, merge it, then
+tag that commit with the plugin's folder and version:
+
+```sh
+git tag media-v0.1.0
+git push origin media-v0.1.0
+```
+
+The release workflow builds the package, publishes it as a GitHub release and
+updates `index.toml`. Wisp offers the update the next time someone opens
+**Settings → Plugins**. Push one tag at a time: GitHub ignores more than three
+pushed together.

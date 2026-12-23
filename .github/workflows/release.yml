@@ -9,23 +9,17 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: release
-  cancel-in-progress: false
-
 jobs:
   release:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - uses: actions/checkout@v5
-        with:
-          ref: main
-          path: store
       - name: Build
         id: build
         shell: pwsh
@@ -34,40 +28,54 @@ jobs:
           if ($tag -notmatch '^([a-z][a-z0-9-]*)-v(\d+\.\d+\.\d+)$') { throw "Tag $tag must look like media-v0.1.0." }
           $plugin = $Matches[1]; $version = $Matches[2]
           if (!(Test-Path "plugins/$plugin")) { throw "No plugin folder named $plugin." }
-          $package = ./tools/package.ps1 -Plugin $plugin
-          "plugin=$plugin" >> $env:GITHUB_OUTPUT
-          "version=$version" >> $env:GITHUB_OUTPUT
-          "package=$package" >> $env:GITHUB_OUTPUT
-      - name: Validate and prepare the store listing
-        shell: pwsh
-        run: |
-          $preview = "plugins/${{ steps.build.outputs.plugin }}/preview.png"
-          $previewArgs = @()
-          if (Test-Path -LiteralPath $preview) {
-            python -m pip install Pillow
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $previewArgs = @('--preview', $preview)
+          git merge-base --is-ancestor HEAD origin/main
+          if ($LASTEXITCODE -ne 0) { throw "Tag a commit on main." }
+          $package = ./tools/build.ps1 $plugin
+          $list = @('set', '--package', $package, '--version', $version, '--tag', $tag,
+            '--homepage', "https://github.com/$env:GITHUB_REPOSITORY/tree/main/plugins/$plugin")
+          $files = @(Get-ChildItem -LiteralPath $package -File | ForEach-Object FullName)
+          $preview = "plugins/$plugin/preview.png"
+          if (Test-Path $preview) {
+            $preview = (Resolve-Path $preview).Path
+            $list += '--preview', $preview
+            $files += $preview
           }
-          python tools/index.py --index store/index.toml set --package '${{ steps.build.outputs.package }}' --version '${{ steps.build.outputs.version }}' --tag $env:GITHUB_REF_NAME --homepage 'https://github.com/${{ github.repository }}/tree/main/plugins/${{ steps.build.outputs.plugin }}' @previewArgs
+          python -m pip install Pillow
+          # A bad listing stops the release before anything is published.
+          python tools/index.py @list
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/index.py --index store/index.toml check
+          python tools/index.py check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git checkout -q -- index.toml
+          ConvertTo-Json @{ plugin = $plugin; files = $files; list = $list } | Set-Content "$env:RUNNER_TEMP/release.json"
       - name: Publish
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $files = @(Get-ChildItem -LiteralPath '${{ steps.build.outputs.package }}' -File | ForEach-Object FullName)
-          $preview = "plugins/${{ steps.build.outputs.plugin }}/preview.png"
-          if (Test-Path -LiteralPath $preview -PathType Leaf) {
-            $files += (Resolve-Path -LiteralPath $preview).Path
-          }
-          gh release create $env:GITHUB_REF_NAME @files --title $env:GITHUB_REF_NAME --notes 'Install it from Settings › Plugins in Wisp.'
+          $release = Get-Content "$env:RUNNER_TEMP/release.json" | ConvertFrom-Json
+          $notes = "Add it from **Settings → Plugins** in Wisp. [About this plugin](https://github.com/$env:GITHUB_REPOSITORY/tree/main/plugins/$($release.plugin))"
+          gh release create $env:GITHUB_REF_NAME @($release.files) --title $env:GITHUB_REF_NAME --notes $notes
+      # Another release can update the list at the same time, so start again
+      # from the newest one when the push is refused.
       - name: List it in index.toml
-        working-directory: store
         shell: pwsh
         run: |
+          $release = Get-Content "$env:RUNNER_TEMP/release.json" | ConvertFrom-Json
+          Copy-Item tools/index.py "$env:RUNNER_TEMP/index.py"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add index.toml
-          git commit -m 'List ${{ github.ref_name }}'
-          git push origin HEAD:main
+          foreach ($attempt in 1..10) {
+            git fetch -q origin main
+            git checkout -q --force -B listing origin/main
+            python "$env:RUNNER_TEMP/index.py" --index index.toml @($release.list)
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            git add index.toml
+            git diff --cached --quiet
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            git commit -q -m "List $env:GITHUB_REF_NAME"
+            git push -q origin HEAD:main
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            Start-Sleep -Seconds (Get-Random -Minimum 2 -Maximum 8)
+          }
+          throw 'Could not update index.toml.'

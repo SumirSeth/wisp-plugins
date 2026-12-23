@@ -25,7 +25,7 @@ Install it from Settings › Plugins in Wisp.
 From the plugins repository root, in Windows PowerShell with Rust installed:
 
 ```powershell
-.\plugins\media\build.ps1
+.\tools\build.ps1 media
 ```
 
 This produces `dist\media@wisp` with `plugin.toml`, `icon.png`, and `wisp-media.exe`.

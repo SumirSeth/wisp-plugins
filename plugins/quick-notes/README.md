@@ -41,7 +41,7 @@ Without a data folder the notes stay in memory for the run.
 From the repository root on Windows, with Rust installed:
 
 ```powershell
-.\plugins\quick-notes\build.ps1
+.\tools\build.ps1 quick-notes
 ```
 
 The package lands in `dist\notes@wisp` with `plugin.toml`, `icon.png`, and `wisp-notes.exe`.

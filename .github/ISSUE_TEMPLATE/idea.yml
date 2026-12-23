@@ -1,0 +1,11 @@
+name: Idea
+description: A new plugin, or something one of these should do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you want to do
+      description: The problem or task, in your own words.
+    validations:
+      required: true

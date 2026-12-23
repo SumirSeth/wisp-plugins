@@ -1,6 +1,4 @@
 mod media_source;
-mod pipe;
-
 use std::io;
 use std::sync::{
     Arc,
@@ -90,7 +88,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if flag != "--pipe" || !name.to_string_lossy().starts_with(r"\\.\pipe\wisp-plugin-") {
         return Err("Expected a local Wisp plugin pipe".into());
     }
-    run(pipe::Pipe::open(&name)?)
+    run(wisp_plugin_pipe::Pipe::open(&name)?)
 }
 
 fn read_message(mut input: impl io::Read) -> io::Result<Message> {
@@ -108,7 +106,7 @@ fn write_message(message: &Message, mut output: impl io::Write) -> io::Result<()
     output.write_all(&frame[..len])
 }
 
-fn run(mut pipe: pipe::Pipe) -> Result<(), Box<dyn std::error::Error>> {
+fn run(mut pipe: wisp_plugin_pipe::Pipe) -> Result<(), Box<dyn std::error::Error>> {
     let started = Instant::now();
     let tick = || started.elapsed().as_millis().try_into().unwrap_or(u64::MAX);
     let mut connection = Plugin::connected(5_000);
@@ -141,7 +139,7 @@ fn run(mut pipe: pipe::Pipe) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn serve(
-    mut pipe: &mut pipe::Pipe,
+    mut pipe: &mut wisp_plugin_pipe::Pipe,
     connection: &mut Plugin,
     id: api::Number,
     send: mpsc::SyncSender<Event>,

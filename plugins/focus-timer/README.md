@@ -18,7 +18,7 @@ settings to use a keyboard shortcut.
 From the plugins repository root on Windows, with Rust installed:
 
 ```powershell
-.\plugins\focus-timer\build.ps1
+.\tools\build.ps1 focus-timer
 ```
 
 The build produces a package in **dist/focus-timer@wisp**. It requires Wisp

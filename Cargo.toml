@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/wisp-plugin-pipe",
     "plugins/media",
     "plugins/focus-timer",
     "plugins/quick-notes",
@@ -8,7 +9,11 @@ members = [
 ]
 resolver = "3"
 
+[workspace.package]
+license = "MIT"
+
 [workspace.dependencies]
+wisp-plugin-pipe = { path = "crates/wisp-plugin-pipe" }
 wisp-plugin-api = { git = "https://github.com/SumirSeth/wisp.git", rev = "450043b3372efcdc22b79a3369782d52bf81c780" }
 
 [profile.release]

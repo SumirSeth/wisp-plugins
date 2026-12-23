@@ -20,7 +20,7 @@ changes, so it stays out of the way.
 From the plugins repository root on Windows, with Rust installed:
 
 ```powershell
-.\plugins\system-monitor\build.ps1
+.\tools\build.ps1 system-monitor
 ```
 
 The package lands in `dist\system-monitor@wisp` with `plugin.toml`, `icon.png`,

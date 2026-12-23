@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Problem with Wisp itself
+    url: https://github.com/SumirSeth/wisp/issues/new/choose
+    about: The dock, the launcher, Now or Settings.

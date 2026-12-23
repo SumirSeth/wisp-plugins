@@ -1,0 +1,26 @@
+name: Bug report
+description: A plugin doesn't work as it should.
+labels: [bug]
+body:
+  - type: dropdown
+    id: plugin
+    attributes:
+      label: Plugin
+      options: [Media, Quick Notes, System Monitor, Focus Timer, Tray List, Labelled Icons, Writing my own plugin]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead. Screenshots or videos help.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Plugin, Wisp and Windows versions
+      description: The plugin's page in Wisp's Settings shows its version. Run `winver` for Windows.
+      placeholder: Media 0.1.0, Wisp 1.0.0, Windows 11 build 26100
+    validations:
+      required: true
