@@ -1,13 +1,33 @@
 # Building Wisp plugins
 
-Wisp can load optional plugins from its data folder. A plugin describes what to show and Wisp draws it. Official plugins ship as separate packages:
+A plugin describes what to show, and Wisp draws it. There are two kinds:
 
-- `focus-timer@wisp` puts a countdown on the built-in clock and in Now.
-- `media@wisp` shows media controls as a dock section. It runs its own small process.
-- `tray-list@wisp` shows hidden tray icons as a labelled list instead of a grid.
-- `labelled-icons@wisp` shows one labelled dock button for each window instead of one for each app.
+- A **process plugin** is a small Windows program that talks to Wisp over a named pipe. It can add dock sections, Now tiles, launcher results, shortcuts and a clock face. Media, Quick Notes, System Monitor and Focus Timer work this way.
+- A **presenter** changes how Wisp draws a part it already has. It is a manifest with no program. Tray List and Labelled Icons work this way.
 
-The last two only change how Wisp draws parts it already has. They are a manifest with no executable.
+## Quick start
+
+You need Windows and [Rust](https://rustup.rs).
+
+1. Fork this repository and clone your fork.
+2. Build the [starter plugin](examples/starter):
+
+   ```powershell
+   .\examples\starter\build.ps1
+   ```
+
+3. Copy `dist\starter@example` into `%APPDATA%\wisp\plugins`.
+4. In Wisp, open **Settings > Plugins** and turn on **Starter**. A click counter appears in the dock.
+
+To make it yours:
+
+1. Choose an ID such as `weather@you`. Change it in `plugin.toml`, in `ID` in `src/main.rs`, and in `build.ps1`.
+2. Change `dock_view` in `src/main.rs` to describe what your plugin shows.
+3. Change `serve` to react to clicks, settings and launcher queries.
+
+Wisp keeps your program running while the plugin is on. To replace the program, turn the plugin off, copy the new file, and turn it on again.
+
+To share your plugin, see [CONTRIBUTING.md](CONTRIBUTING.md). The rest of this page is the reference.
 
 ## Install and enable a plugin
 
@@ -58,9 +78,15 @@ The file is named `plugin.toml` and has a 32 KiB limit. For the Settings page, a
 
 API 0.x is experimental. Wisp requires an exact match between the manifest version, the version it requests, and the version the companion accepts. A package built for a different version stays hidden. The shared Rust types and frame helpers live in `crates/wisp-plugin-api`.
 
+## Version, icon and preview
+
+- `version = "1.2.3"` is the plugin's own version: one to three numbers separated by dots. Wisp offers an update only when the store lists a greater version.
+- `icon = "icon.png"` names a square PNG in the package, 16 to 256 pixels per side and at most 64 KiB. Without one, Settings shows the first letter of the plugin's name.
+- A store listing can also have a preview picture: a PNG of exactly 840 by 300 pixels, at most 256 KiB. It is part of the listing, not the package. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Plugin settings
 
-Add up to 12 `[[setting]]` tables to the manifest. Wisp draws the controls in **Settings > Plugins**. Open the gear beside an installed plugin, including when the plugin is off.
+Add up to 12 `[[setting]]` tables to the manifest. Wisp draws the controls in **Settings > Plugins**. Select an installed plugin to see them, even when it is off.
 
 ```toml
 [[setting]]
@@ -110,11 +136,11 @@ The host creates a byte-mode named pipe and starts the executable in its package
 
 Wisp allows five seconds for startup, handshake and the first view, and two seconds for each action response. A deadline, broken connection, or invalid message clears the view and ends the process. Wisp retries with a delay that doubles from one second up to one minute and resets after a session lasting one minute. A missing or invalid package can be retried on config reload or restart. An idle connection has no heartbeat or polling timer. If a companion hangs while idle, the next request exposes the hang and starts its deadline.
 
-Each contribution has a latest-value mailbox. Its first update posts a window message and further updates replace the pending value until the UI consumes it. The host permits a burst of 16 views and refills that allowance at 32 views per second. The pipe reader and the UI share 16 slots in the worker's input queue. A saturated pipe reader closes the connection. A worker retains the newest queued shortcut while a request is outstanding. It sends the shortcut as soon as the connection is ready for another request, including after a restart. Other actions can be dropped while a request is pending. A stale menu or click request is discarded. Wisp does no plugin I/O on the UI thread or keyboard hook thread.
+Each contribution has a latest-value mailbox. Its first update posts a window message and further updates replace the pending value until the UI consumes it. The host permits a burst of 16 view updates and refills that allowance at 32 per second. It also permits a burst of 64 messages of any kind and refills that at 256 per second. A plugin that exceeds either limit is disconnected and restarted. A worker retains the newest queued shortcut while a request is outstanding. It sends the shortcut as soon as the connection is ready for another request, including after a restart. Other actions can be dropped while a request is pending. A stale menu or click request is discarded. Wisp does no plugin I/O on the UI thread or keyboard hook thread.
 
 ## Wire format
 
-The pipe carries one frame at a time. A frame starts with a four-byte unsigned little-endian payload length. Valid payloads are 2 to 23,483 bytes. Receivers check the length before reading the body. The first payload byte is the wire version, which is `1` for API 0.1. The second byte is the route. Integer fields are little-endian and unsigned unless specified. Fields occur in the listed order, with no padding. Wisp skips unrecognized route tags after validating the frame length and API version. The remaining bytes of an unknown route are opaque. For known routes, Wisp rejects invalid field tags, missing fields and trailing bytes.
+The pipe carries one frame at a time. A frame starts with a four-byte unsigned little-endian payload length. Valid payloads are 2 to 23,598 bytes. Receivers check the length before reading the body. The first payload byte is the wire version, which is `1` for API 0.1. The second byte is the route. Integer fields are little-endian and unsigned unless specified. Fields occur in the listed order, with no padding. Wisp skips unrecognized route tags after validating the frame length and API version. The remaining bytes of an unknown route are opaque. For known routes, Wisp rejects invalid field tags, missing fields and trailing bytes.
 
 | Route byte | Direction | Fields after the route byte |
 | --- | --- | --- |
@@ -185,12 +211,6 @@ Stateright explores two generations, one action per generation and two queued me
 
 Windows tests cover the actual pipe, job and cancellation behavior using an isolated fixture. The soak repeats 240 crash, restart and disable cycles and tests a companion that stays alive without answering. It counts child processes, plugin worker and pipe-reader threads, handles and private bytes after each batch. Plugin threads and transport-owned handles must reach zero. The total process handle count allows two handles of variation from the Windows runtime, and the private byte check allows up to 2 MiB of allocator retention. A separate media test checks play and pause with a muted fixture session.
 
-## Cost on the test machine
-
-A media view with two buttons, a title and three menu items takes 124 bytes including the length prefix. The same fields use 375 bytes in the compact JSON-RPC draft. Over 200,000 release-mode iterations, the binary view took about 117 ns to encode and 281 ns to decode, excluding I/O. The Wisp release executable went from 3,658,240 to 3,790,336 bytes with the host and dock integration.
-
-In a three-second idle sample of the isolated Windows test harness, the host with plugins off, the host with media enabled, and the media process each recorded zero CPU ticks. The media process used about 2 MiB of private memory. In the isolated soak, the host ended with zero children and zero transport-owned handles. Total handles were 187 before and 188 after, threads held at five, and private bytes went from 2,031,616 to 2,023,424.
-
 ## Presenters
 
 Wisp reads presenter manifests when it loads its config, and never starts a process for them. A missing, malformed or incompatible manifest keeps the built-in layout.
@@ -205,7 +225,7 @@ Settings › Plugins lists the plugins in the public index at
 `https://raw.githubusercontent.com/SumirSeth/wisp-plugins/main/index.toml`
 and installs them without a sign-in.
 
-When Browse loads, Wisp compares each installed package with its compatible
+When the Plugins page opens, Wisp compares each installed package with its compatible
 listing. A missing or extra file, or a SHA-256 hash that differs from the
 index, makes an update available. Use **Update** for one plugin or **Update all**
 to update them in order. Updates keep each plugin's enabled state and settings.
@@ -252,7 +272,7 @@ Rules Wisp enforces when it reads the index:
 
 Installing downloads every file, checks its SHA-256, and moves the package
 into the plugins folder in one step, so a failed install leaves nothing
-behind. Installing does not turn the plugin on.
+behind. Wisp turns the plugin on once it is installed.
 
 Third-party plugins are listed by a pull request to SumirSeth/wisp-plugins
 that adds an entry to `index.toml`, with files hosted in the author's own

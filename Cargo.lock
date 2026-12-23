@@ -177,6 +177,14 @@ version = "0.1.0"
 source = "git+https://github.com/SumirSeth/wisp.git?rev=450043b3372efcdc22b79a3369782d52bf81c780#450043b3372efcdc22b79a3369782d52bf81c780"
 
 [[package]]
+name = "wisp-starter"
+version = "0.1.0"
+dependencies = [
+ "windows",
+ "wisp-plugin-api",
+]
+
+[[package]]
 name = "wisp-system-monitor"
 version = "0.1.0"
 dependencies = [

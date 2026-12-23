@@ -1,0 +1,11 @@
+id = "starter@example"
+version = "0.1.0"
+api = "0.1"
+name = "Starter"
+description = "Example dock plugin that counts clicks."
+extension = "dock-section"
+executable = "wisp-starter.exe"
+
+[[section]]
+id = "main"
+name = "Starter"

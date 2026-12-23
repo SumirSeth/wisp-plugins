@@ -4,6 +4,7 @@ members = [
     "plugins/focus-timer",
     "plugins/quick-notes",
     "plugins/system-monitor",
+    "examples/starter",
 ]
 resolver = "3"
 

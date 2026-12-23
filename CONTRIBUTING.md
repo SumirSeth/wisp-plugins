@@ -32,6 +32,11 @@ homepage = "https://github.com/you/wisp-weather"
 url = "https://github.com/you/wisp-weather/releases/download/v1.0.0/icon.png"
 sha256 = "<SHA-256 of the file>"
 
+# Optional: the picture on its card, exactly 840 by 300 pixels.
+[plugin.preview]
+url = "https://github.com/you/wisp-weather/releases/download/v1.0.0/preview.png"
+sha256 = "<SHA-256 of the file>"
+
 [[plugin.file]]
 name = "plugin.toml"
 url = "https://github.com/you/wisp-weather/releases/download/v1.0.0/plugin.toml"
@@ -47,7 +52,8 @@ Get a file's SHA-256 with `Get-FileHash <file>` in PowerShell or `sha256sum <fil
 
 Limits: `name` and `author` at most 40 bytes, `description` at most 120, all on
 one line; 1 to 16 files of at most 32 MiB each; plain file names with no
-folders. The icon is a square PNG, 16 to 256 pixels, of at most 64 KiB.
+folders. The icon is a square PNG, 16 to 256 pixels, of at most 64 KiB. The preview is
+a PNG of at most 256 KiB.
 
 The pull request's checks download every file and compare its SHA-256, and
 check that `plugin.toml` has the same `id`, `api`, `name` and `description` as
