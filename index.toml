@@ -119,17 +119,26 @@ sha256 = "98d7c2e246a7a6cfeb22ffd563f2babb5b2e9c1091721a82b3bc2b3d7106c2ea"
 [[plugin]]
 id = "tray-list@wisp"
 name = "Tray List"
-description = "Shows hidden tray icons as a list with their names."
+description = "Hidden tray icons, with their names."
 author = "Wisp"
-version = "0.1.1"
+version = "0.1.0"
 api = "0.1"
 homepage = "https://github.com/SumirSeth/wisp-plugins/tree/main/plugins/tray-list"
 
 [plugin.icon]
-url = "https://github.com/SumirSeth/wisp-plugins/releases/download/tray-list-v0.1.1/icon.png"
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/tray-list-v0.1.0/icon.png"
+sha256 = "3dbb2b5e47e378c1b3e1d964ae531ea17370bb4ac2f80ac79d792bf796f8d23d"
+
+[plugin.preview]
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/tray-list-v0.1.0/preview.png"
+sha256 = "476cd801bd6a6ca296fa8c7a78dc74fd6a32cdf1a29bfada57dc42a4d6727140"
+
+[[plugin.file]]
+name = "icon.png"
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/tray-list-v0.1.0/icon.png"
 sha256 = "3dbb2b5e47e378c1b3e1d964ae531ea17370bb4ac2f80ac79d792bf796f8d23d"
 
 [[plugin.file]]
 name = "plugin.toml"
-url = "https://github.com/SumirSeth/wisp-plugins/releases/download/tray-list-v0.1.1/plugin.toml"
-sha256 = "9bf703acaf2801543e219a62be193a76311a5a8654f276aa5f0ee8496706cb96"
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/tray-list-v0.1.0/plugin.toml"
+sha256 = "a935a1ee2ae97f4f508899e89e36c9e18dcb7d9893584330ab5c68e17a1e4745"
