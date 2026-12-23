@@ -5,20 +5,29 @@ schema = 1
 [[plugin]]
 id = "labelled-icons@wisp"
 name = "Labelled Icons"
-description = "Gives each window its own dock button with its title."
+description = "Window titles beside dock icons."
 author = "Wisp"
-version = "0.1.1"
+version = "0.1.0"
 api = "0.1"
 homepage = "https://github.com/SumirSeth/wisp-plugins/tree/main/plugins/labelled-icons"
 
 [plugin.icon]
-url = "https://github.com/SumirSeth/wisp-plugins/releases/download/labelled-icons-v0.1.1/icon.png"
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/labelled-icons-v0.1.0/icon.png"
+sha256 = "2578a96cf3da17d1c02ed428508687a272354dbedc7b7507ad989b26c5b83777"
+
+[plugin.preview]
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/labelled-icons-v0.1.0/preview.png"
+sha256 = "241495cbaa052dcb32df094ffc472808ad3b2f41d32641f32104865068a15e15"
+
+[[plugin.file]]
+name = "icon.png"
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/labelled-icons-v0.1.0/icon.png"
 sha256 = "2578a96cf3da17d1c02ed428508687a272354dbedc7b7507ad989b26c5b83777"
 
 [[plugin.file]]
 name = "plugin.toml"
-url = "https://github.com/SumirSeth/wisp-plugins/releases/download/labelled-icons-v0.1.1/plugin.toml"
-sha256 = "cc6422680099f26289e14622e6f79566791ac518058425f13249ad134264034c"
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/labelled-icons-v0.1.0/plugin.toml"
+sha256 = "cfbd08475cdef1b807ed621003eca66abf7a752314b52aca23b06abf9192be08"
 
 [[plugin]]
 id = "media@wisp"
