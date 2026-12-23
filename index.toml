@@ -3,6 +3,38 @@
 schema = 1
 
 [[plugin]]
+id = "focus-timer@wisp"
+name = "Focus Timer"
+description = "Scroll on the clock to start a countdown."
+author = "Wisp"
+version = "0.1.0"
+api = "0.1"
+homepage = "https://github.com/SumirSeth/wisp-plugins/tree/main/plugins/focus-timer"
+
+[plugin.icon]
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/focus-timer-v0.1.0/icon.png"
+sha256 = "893222782a6d95abcbe6bb5f91ac3fbdb23656b3de6b33d9c8d683ffd37dfe9a"
+
+[plugin.preview]
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/focus-timer-v0.1.0/preview.png"
+sha256 = "06ca824954104919ccb54410c72e24d5222f1973414a1ed38f6b8e3356598e99"
+
+[[plugin.file]]
+name = "icon.png"
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/focus-timer-v0.1.0/icon.png"
+sha256 = "893222782a6d95abcbe6bb5f91ac3fbdb23656b3de6b33d9c8d683ffd37dfe9a"
+
+[[plugin.file]]
+name = "plugin.toml"
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/focus-timer-v0.1.0/plugin.toml"
+sha256 = "f65cdab53c11ce5911db9a7c75c5693a7c1940ec84871c97061df60946ff0f3c"
+
+[[plugin.file]]
+name = "wisp-focus.exe"
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/focus-timer-v0.1.0/wisp-focus.exe"
+sha256 = "ad308465202e6d11013fe7824073089df0c2f71473286d567b0015478ab15903"
+
+[[plugin]]
 id = "labelled-icons@wisp"
 name = "Labelled Icons"
 description = "Window titles beside dock icons."
