@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Every week too: a file someone hosts elsewhere can change or disappear.
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
