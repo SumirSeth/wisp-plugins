@@ -85,6 +85,38 @@ url = "https://github.com/SumirSeth/wisp-plugins/releases/download/quick-notes-v
 sha256 = "9cebbf042abc2a798c3c3ee3f2f8d986f0374808069124ff117eb2ec871fa64a"
 
 [[plugin]]
+id = "system-monitor@wisp"
+name = "System Monitor"
+description = "CPU and memory, live in the dock."
+author = "Wisp"
+version = "0.1.0"
+api = "0.1"
+homepage = "https://github.com/SumirSeth/wisp-plugins/tree/main/plugins/system-monitor"
+
+[plugin.icon]
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/system-monitor-v0.1.0/icon.png"
+sha256 = "f3ce26b1fd43df0167e45c0d04d4e447bab44471eb9c69e1b0be780a261ec810"
+
+[plugin.preview]
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/system-monitor-v0.1.0/preview.png"
+sha256 = "c4df1c987d799003c18068f442f55b1a58edc3bec97826f7d5045e030c16a8c8"
+
+[[plugin.file]]
+name = "icon.png"
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/system-monitor-v0.1.0/icon.png"
+sha256 = "f3ce26b1fd43df0167e45c0d04d4e447bab44471eb9c69e1b0be780a261ec810"
+
+[[plugin.file]]
+name = "plugin.toml"
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/system-monitor-v0.1.0/plugin.toml"
+sha256 = "e9d50dfc70c4616366a4ecf8caaaf3b1e773857a44ecefae67ecdf7e74c90a3e"
+
+[[plugin.file]]
+name = "wisp-system-monitor.exe"
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/system-monitor-v0.1.0/wisp-system-monitor.exe"
+sha256 = "98d7c2e246a7a6cfeb22ffd563f2babb5b2e9c1091721a82b3bc2b3d7106c2ea"
+
+[[plugin]]
 id = "tray-list@wisp"
 name = "Tray List"
 description = "Shows hidden tray icons as a list with their names."
