@@ -5,7 +5,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc,
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use media_source::Picture;
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
@@ -57,6 +57,36 @@ enum Event {
     Changed,
     Request(Message),
     Disconnected,
+}
+
+/// How long the last song stays after its player goes quiet. Browsers and
+/// playlists report nothing, or a song without a name, between two songs.
+const HOLD: Duration = Duration::from_secs(3);
+
+/// The song on show, kept through the gap before the next one.
+#[derive(Default)]
+struct Shown {
+    state: Option<media_source::State>,
+    /// When a gap ends and what the player reports counts again.
+    until: Option<Instant>,
+}
+
+impl Shown {
+    fn update(&mut self, next: Option<media_source::State>, now: Instant) {
+        let named = next
+            .as_ref()
+            .is_some_and(|next| !next.track.title.is_empty() || !next.track.artist.is_empty());
+        if !named && self.state.is_some() && now < *self.until.get_or_insert(now + HOLD) {
+            return;
+        }
+        self.state = next;
+        self.until = None;
+    }
+
+    /// The time left in a gap.
+    fn wait(&self, now: Instant) -> Option<Duration> {
+        self.until.map(|until| until.saturating_duration_since(now))
+    }
 }
 
 struct Apartment;
@@ -160,13 +190,26 @@ fn serve(
         }
     })?;
     let mut options = Options::default();
-    let mut state = media.snapshot();
+    let mut shown = Shown::default();
+    shown.update(media.snapshot(), Instant::now());
     let mut current = None;
-    publish(&state, options, &mut current, connection, &mut pipe)?;
-    while let Ok(event) = events.recv() {
-        if matches!(event, Event::Disconnected) {
+    publish(&shown.state, options, &mut current, connection, &mut pipe)?;
+    loop {
+        let event = match shown.wait(Instant::now()) {
+            None => events.recv().ok(),
+            Some(wait) => match events.recv_timeout(wait) {
+                Ok(event) => Some(event),
+                // The gap is over: ask the player once more.
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    changed.store(true, Ordering::Release);
+                    Some(Event::Changed)
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => None,
+            },
+        };
+        let Some(event) = event.filter(|event| !matches!(event, Event::Disconnected)) else {
             break;
-        }
+        };
         let mut refresh = false;
         if let Event::Request(request) = event {
             let now = tick();
@@ -214,11 +257,11 @@ fn serve(
             }
         }
         if changed.swap(false, Ordering::AcqRel) {
-            state = media.snapshot();
+            shown.update(media.snapshot(), Instant::now());
             refresh = true;
         }
         if refresh {
-            publish(&state, options, &mut current, connection, &mut pipe)?;
+            publish(&shown.state, options, &mut current, connection, &mut pipe)?;
         }
     }
     Ok(())
@@ -402,6 +445,40 @@ mod tests {
         Arc::get_mut(&mut state.track).unwrap().title = "Track\u{2028}name".into();
         let dock = view(&state, Options::default()).unwrap();
         assert_eq!(dock.card.unwrap().title.as_str(), "Track name");
+    }
+
+    #[test]
+    fn a_gap_between_songs_keeps_the_last_one_until_the_next() {
+        let title = |shown: &Shown| shown.state.as_ref().map(|state| state.track.title.clone());
+        let song = |title: &str| {
+            let mut state = fixture();
+            let track = Arc::get_mut(&mut state.track).unwrap();
+            track.title = title.into();
+            track.artist.clear();
+            Some(state)
+        };
+        let start = Instant::now();
+        let after = |ms| start + Duration::from_millis(ms);
+        let mut shown = Shown::default();
+        shown.update(None, start);
+        assert!(shown.state.is_none() && shown.wait(start).is_none());
+
+        shown.update(song("One"), start);
+        // Several reports in one gap share its end.
+        shown.update(None, after(100));
+        shown.update(song(""), after(1_500));
+        assert_eq!(title(&shown).as_deref(), Some("One"));
+        assert_eq!(shown.wait(after(1_500)), Some(Duration::from_millis(1_600)));
+        shown.update(song("Two"), after(1_600));
+        assert_eq!(title(&shown).as_deref(), Some("Two"));
+        assert!(shown.wait(after(1_600)).is_none());
+
+        // A player that stays quiet leaves, and one without names still shows.
+        shown.update(None, after(2_000));
+        shown.update(None, after(5_000));
+        assert!(shown.state.is_none() && shown.wait(after(5_000)).is_none());
+        shown.update(song(""), after(6_000));
+        assert_eq!(title(&shown).as_deref(), Some(""));
     }
 
     fn fixture() -> media_source::State {
