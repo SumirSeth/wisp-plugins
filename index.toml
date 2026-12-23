@@ -91,7 +91,7 @@ sha256 = "2bbe451b3aa0f78342b4dfe96068f5b3456fde3217ea2a1c934518de4b28eb60"
 [[plugin.file]]
 name = "wisp-media.exe"
 url = "https://github.com/SumirSeth/wisp-plugins/releases/download/media-v0.1.0/wisp-media.exe"
-sha256 = "222839585f8db8a2c3bf1c9fbf98649ab3f8e199707dd8b39454b752987cf5f6"
+sha256 = "3b16f044aeb1f6e47afa8c84213eed8352f6e37d909baf19d6fc2d335a7e8510"
 
 [[plugin]]
 id = "notes@wisp"
