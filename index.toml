@@ -23,7 +23,7 @@ sha256 = "cc6422680099f26289e14622e6f79566791ac518058425f13249ad134264034c"
 [[plugin]]
 id = "media@wisp"
 name = "Media"
-description = "What's playing, with art and controls, in the dock."
+description = "See what's playing and control it."
 author = "Wisp"
 version = "0.1.0"
 api = "0.1"
@@ -33,15 +33,24 @@ homepage = "https://github.com/SumirSeth/wisp-plugins/tree/main/plugins/media"
 url = "https://github.com/SumirSeth/wisp-plugins/releases/download/media-v0.1.0/icon.png"
 sha256 = "10a04cb04855d5e48731a330f14085a37e249379a49db6bfbbe4d9baeed0a99b"
 
+[plugin.preview]
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/media-v0.1.0/preview.png"
+sha256 = "1fb2da737074ffe00a23d1ca2955152ce7b0ddd1806d2a2ce48756214cd18772"
+
+[[plugin.file]]
+name = "icon.png"
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/media-v0.1.0/icon.png"
+sha256 = "10a04cb04855d5e48731a330f14085a37e249379a49db6bfbbe4d9baeed0a99b"
+
 [[plugin.file]]
 name = "plugin.toml"
 url = "https://github.com/SumirSeth/wisp-plugins/releases/download/media-v0.1.0/plugin.toml"
-sha256 = "b9ed9e554d8c2d9aabc6cdd83dfc9eb1d96a9cafe5d6d58765d061ca1ed21fee"
+sha256 = "2bbe451b3aa0f78342b4dfe96068f5b3456fde3217ea2a1c934518de4b28eb60"
 
 [[plugin.file]]
 name = "wisp-media.exe"
 url = "https://github.com/SumirSeth/wisp-plugins/releases/download/media-v0.1.0/wisp-media.exe"
-sha256 = "0be38b199aa98ece5a31b1f50845b5d6fbfd2a52b6db99f876af0a1093a21890"
+sha256 = "222839585f8db8a2c3bf1c9fbf98649ab3f8e199707dd8b39454b752987cf5f6"
 
 [[plugin]]
 id = "tray-list@wisp"
