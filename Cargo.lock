@@ -174,7 +174,7 @@ dependencies = [
 [[package]]
 name = "wisp-plugin-api"
 version = "0.1.0"
-source = "git+https://github.com/SumirSeth/wisp.git?rev=c0ca56b20a1190de30814055edda31923ededa0d#c0ca56b20a1190de30814055edda31923ededa0d"
+source = "git+https://github.com/SumirSeth/wisp.git?rev=450043b3372efcdc22b79a3369782d52bf81c780#450043b3372efcdc22b79a3369782d52bf81c780"
 
 [[package]]
 name = "wisp-system-monitor"

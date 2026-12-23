@@ -8,7 +8,7 @@ members = [
 resolver = "3"
 
 [workspace.dependencies]
-wisp-plugin-api = { git = "https://github.com/SumirSeth/wisp.git", rev = "c0ca56b20a1190de30814055edda31923ededa0d" }
+wisp-plugin-api = { git = "https://github.com/SumirSeth/wisp.git", rev = "450043b3372efcdc22b79a3369782d52bf81c780" }
 
 [profile.release]
 lto = true
