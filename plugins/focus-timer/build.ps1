@@ -9,7 +9,7 @@ $target = if ($env:CARGO_TARGET_DIR) {
     Join-Path $repo 'target'
 }
 $destinationRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
-cargo build -j 6 --locked --release --manifest-path $manifest --target-dir $target -p wisp-focus
+cargo build --locked --release --manifest-path $manifest --target-dir $target -p wisp-focus
 if ($LASTEXITCODE -ne 0) { throw "Cargo failed with exit code $LASTEXITCODE." }
 
 $package = Join-Path $destinationRoot 'focus-timer@wisp'

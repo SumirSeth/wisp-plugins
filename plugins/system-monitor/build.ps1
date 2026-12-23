@@ -12,7 +12,7 @@ $destinationRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPath
 # Windows PowerShell 5.1 turns a native command's stderr into an error record,
 # and cargo writes its progress there. Let it through and check the exit code.
 $ErrorActionPreference = 'Continue'
-cargo build -j 6 --locked --release --manifest-path $manifest --target-dir $target -p wisp-system-monitor
+cargo build --locked --release --manifest-path $manifest --target-dir $target -p wisp-system-monitor
 $ErrorActionPreference = 'Stop'
 if ($LASTEXITCODE -ne 0) { throw "Cargo failed with exit code $LASTEXITCODE." }
 

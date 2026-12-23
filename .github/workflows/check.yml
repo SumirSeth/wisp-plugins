@@ -28,8 +28,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      - run: cargo clippy -j 6 --locked --workspace --all-targets -- -D warnings
-      - run: cargo test -j 6 --locked --workspace
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
       - name: Package every plugin
         shell: pwsh
         run: Get-ChildItem plugins -Directory | ForEach-Object { ./tools/package.ps1 -Plugin $_.Name }
