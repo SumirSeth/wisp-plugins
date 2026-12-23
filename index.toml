@@ -53,6 +53,38 @@ url = "https://github.com/SumirSeth/wisp-plugins/releases/download/media-v0.1.0/
 sha256 = "222839585f8db8a2c3bf1c9fbf98649ab3f8e199707dd8b39454b752987cf5f6"
 
 [[plugin]]
+id = "notes@wisp"
+name = "Quick Notes"
+description = "Jot something down from the launcher."
+author = "Wisp"
+version = "0.1.0"
+api = "0.1"
+homepage = "https://github.com/SumirSeth/wisp-plugins/tree/main/plugins/quick-notes"
+
+[plugin.icon]
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/quick-notes-v0.1.0/icon.png"
+sha256 = "b634bae89399cf4a33bc43126d8e2c092b27a26535960b50116b9b7227aa7f24"
+
+[plugin.preview]
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/quick-notes-v0.1.0/preview.png"
+sha256 = "1c788e10894537ac9a4e9fad0f5415261fe7755f1d3ff93f086a5377183e4248"
+
+[[plugin.file]]
+name = "icon.png"
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/quick-notes-v0.1.0/icon.png"
+sha256 = "b634bae89399cf4a33bc43126d8e2c092b27a26535960b50116b9b7227aa7f24"
+
+[[plugin.file]]
+name = "plugin.toml"
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/quick-notes-v0.1.0/plugin.toml"
+sha256 = "461d3c30d2da7241f828ba263f7368f9dc00fcf96c99f3672be53dd85acd0924"
+
+[[plugin.file]]
+name = "wisp-notes.exe"
+url = "https://github.com/SumirSeth/wisp-plugins/releases/download/quick-notes-v0.1.0/wisp-notes.exe"
+sha256 = "9cebbf042abc2a798c3c3ee3f2f8d986f0374808069124ff117eb2ec871fa64a"
+
+[[plugin]]
 id = "tray-list@wisp"
 name = "Tray List"
 description = "Shows hidden tray icons as a list with their names."
