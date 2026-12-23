@@ -148,24 +148,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "wisp-chrono"
-version = "0.2.2"
-dependencies = [
- "windows",
- "wisp-plugin-api",
-]
-
-[[package]]
-name = "wisp-dice"
-version = "0.1.2"
-dependencies = [
- "windows",
- "wisp-plugin-api",
-]
-
-[[package]]
 name = "wisp-focus"
-version = "0.3.3"
+version = "0.1.0"
 dependencies = [
  "windows",
  "wisp-plugin-api",
@@ -173,7 +157,7 @@ dependencies = [
 
 [[package]]
 name = "wisp-media"
-version = "0.5.0"
+version = "0.1.0"
 dependencies = [
  "windows",
  "wisp-plugin-api",
@@ -181,7 +165,7 @@ dependencies = [
 
 [[package]]
 name = "wisp-notes"
-version = "0.6.0"
+version = "0.1.0"
 dependencies = [
  "windows",
  "wisp-plugin-api",
@@ -190,11 +174,11 @@ dependencies = [
 [[package]]
 name = "wisp-plugin-api"
 version = "0.1.0"
-source = "git+https://github.com/SumirSeth/wisp.git?rev=cdaba63de7d5492226d5b4268ee35c970de24e5f#cdaba63de7d5492226d5b4268ee35c970de24e5f"
+source = "git+https://github.com/SumirSeth/wisp.git?rev=c0ca56b20a1190de30814055edda31923ededa0d#c0ca56b20a1190de30814055edda31923ededa0d"
 
 [[package]]
 name = "wisp-system-monitor"
-version = "0.3.0"
+version = "0.1.0"
 dependencies = [
  "windows",
  "wisp-plugin-api",

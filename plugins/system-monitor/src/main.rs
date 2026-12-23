@@ -177,7 +177,7 @@ fn run(mut pipe: pipe::Pipe) -> Result<(), Failure> {
         &mut pipe,
     )?;
 
-    let (send, requests) = mpsc::channel();
+    let (send, requests) = mpsc::sync_channel(1);
     let reader = pipe.reader()?;
     let input = std::thread::Builder::new()
         .name("Wisp system monitor input".into())
@@ -219,9 +219,10 @@ fn serve(
     let mut shown = Shown::default();
     let mut attention = false;
 
-    // Prime the CPU counters so the first sample covers a full interval
-    // instead of reporting an empty delta as 0%.
-    let _ = sampler.sample();
+    // Publish promptly even at a five-second interval, which can run past
+    // Wisp's startup deadline. The first read primes the CPU counters.
+    app.sample = sampler.sample();
+    publish(&app, connection, &mut pipe, &mut shown)?;
     let mut next_sample = now() + app.options.interval;
 
     loop {
@@ -348,28 +349,31 @@ trait Sampler {
 /// performance counters.
 struct System {
     last: Option<(u64, u64)>,
+    sample: Sample,
 }
 
 impl System {
     fn new() -> Self {
-        Self { last: None }
+        Self {
+            last: None,
+            sample: Sample::default(),
+        }
     }
 }
 
 impl Sampler for System {
     fn sample(&mut self) -> Sample {
-        let (idle, total) = cpu_times();
-        let cpu = match self.last.replace((idle, total)) {
-            Some((last_idle, last_total)) => cpu_percent(last_idle, last_total, idle, total),
-            None => 0,
-        };
-        let (memory, used, total) = memory();
-        Sample {
-            cpu,
-            memory,
-            used,
-            total,
+        if let Some((idle, total)) = cpu_times()
+            && let Some((last_idle, last_total)) = self.last.replace((idle, total))
+        {
+            self.sample.cpu = cpu_percent(last_idle, last_total, idle, total);
         }
+        if let Some((used, total)) = memory() {
+            self.sample.memory = percent(used, total);
+            self.sample.used = used;
+            self.sample.total = total;
+        }
+        self.sample
     }
 }
 
@@ -377,13 +381,13 @@ fn filetime(time: FILETIME) -> u64 {
     (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime)
 }
 
-fn cpu_times() -> (u64, u64) {
+fn cpu_times() -> Option<(u64, u64)> {
     let (mut idle, mut kernel, mut user) = Default::default();
     if unsafe { GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)) }.is_err() {
-        return (0, 0);
+        return None;
     }
     // Kernel time already includes idle time.
-    (filetime(idle), filetime(kernel) + filetime(user))
+    Some((filetime(idle), filetime(kernel) + filetime(user)))
 }
 
 fn cpu_percent(last_idle: u64, last_total: u64, idle: u64, total: u64) -> u8 {
@@ -396,17 +400,17 @@ fn cpu_percent(last_idle: u64, last_total: u64, idle: u64, total: u64) -> u8 {
     ((u128::from(busy) * 100 + u128::from(elapsed) / 2) / u128::from(elapsed)).min(100) as u8
 }
 
-fn memory() -> (u8, u64, u64) {
+fn memory() -> Option<(u64, u64)> {
     let mut status = MEMORYSTATUSEX {
         dwLength: size_of::<MEMORYSTATUSEX>() as u32,
         ..Default::default()
     };
     if unsafe { GlobalMemoryStatusEx(&mut status) }.is_err() {
-        return (0, 0, 0);
+        return None;
     }
     let total = status.ullTotalPhys;
     let used = total.saturating_sub(status.ullAvailPhys);
-    (percent(used, total), used, total)
+    Some((used, total))
 }
 
 fn percent(part: u64, whole: u64) -> u8 {

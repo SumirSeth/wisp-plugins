@@ -112,17 +112,6 @@ fn run(mut pipe: pipe::Pipe) -> Result<(), Box<dyn std::error::Error>> {
     let started = Instant::now();
     let tick = || started.elapsed().as_millis().try_into().unwrap_or(u64::MAX);
     let mut connection = Plugin::connected(5_000);
-    let result = serve(&mut pipe, &mut connection, tick);
-    connection.close(tick());
-    pipe.stop();
-    result
-}
-
-fn serve(
-    mut pipe: &mut pipe::Pipe,
-    connection: &mut Plugin,
-    tick: impl Fn() -> u64,
-) -> Result<(), Box<dyn std::error::Error>> {
     let init = read_message(&mut pipe)?;
     let PluginEvent::Initialize(id) = connection.received(tick(), 5_000, ID, init)? else {
         return Err("Unexpected Wisp plugin handshake".into());
@@ -130,7 +119,7 @@ fn serve(
     let (send, events) = mpsc::sync_channel(8);
     let reader = pipe.reader()?;
     let incoming = send.clone();
-    let _reader = std::thread::Builder::new()
+    let input = std::thread::Builder::new()
         .name("Wisp media input".into())
         .spawn(move || {
             if let Ok(mut input) = reader.open() {
@@ -142,6 +131,26 @@ fn serve(
             }
             let _ = incoming.send(Event::Disconnected);
         })?;
+
+    let result = serve(&mut pipe, &mut connection, id, send, &events, tick);
+    connection.close(tick());
+    drop(events);
+    pipe.stop();
+    let _ = input.join();
+    result
+}
+
+fn serve(
+    mut pipe: &mut pipe::Pipe,
+    connection: &mut Plugin,
+    id: api::Number,
+    send: mpsc::SyncSender<Event>,
+    events: &mpsc::Receiver<Event>,
+    tick: impl Fn() -> u64,
+) -> Result<(), Box<dyn std::error::Error>> {
+    write_message(&connection.reply(tick(), id, true)?, &mut pipe)?;
+    // Handshake readiness should not depend on how soon a media app responds.
+    write_message(&connection.view(None)?, &mut pipe)?;
     let _apartment = Apartment::init()?;
     let changed = Arc::new(AtomicBool::new(false));
     let mut media = media_source::Media::new({
@@ -152,29 +161,15 @@ fn serve(
             }
         }
     })?;
-    write_message(&connection.reply(tick(), id, true)?, &mut pipe)?;
     let mut options = Options::default();
     let mut state = media.snapshot();
-    let mut current = state
-        .clone()
-        .map(|state| view(state, options))
-        .transpose()?;
-    write_message(&connection.view(current.clone())?, &mut pipe)?;
+    let mut current = None;
+    publish(&state, options, &mut current, connection, &mut pipe)?;
     while let Ok(event) = events.recv() {
         if matches!(event, Event::Disconnected) {
             break;
         }
-        if changed.swap(false, Ordering::AcqRel) {
-            state = media.snapshot();
-            let next = state
-                .clone()
-                .map(|state| view(state, options))
-                .transpose()?;
-            if next != current {
-                write_message(&connection.view(next.clone())?, &mut pipe)?;
-                current = next;
-            }
-        }
+        let mut refresh = false;
         if let Event::Request(request) = event {
             let now = tick();
             match connection.received(now, now.saturating_add(2_000), ID, request)? {
@@ -194,35 +189,81 @@ fn serve(
                     write_message(&connection.reply(tick(), id, accepted)?, &mut pipe)?;
                 }
                 PluginEvent::Settings(settings) => {
-                    if options.apply(&settings) {
-                        let next = state
-                            .clone()
-                            .map(|state| view(state, options))
-                            .transpose()?;
-                        if next != current {
-                            write_message(&connection.view(next.clone())?, &mut pipe)?;
-                            current = next;
-                        }
-                    }
+                    refresh = options.apply(&settings);
                 }
                 PluginEvent::Environment(_) => {}
-                _ => return Err("Unexpected Wisp plugin request".into()),
+                PluginEvent::Scroll { id, .. }
+                | PluginEvent::TileActivate { id, .. }
+                | PluginEvent::NotificationActivate { id, .. }
+                | PluginEvent::ClockActivate { id, .. }
+                | PluginEvent::OpenResult { id, .. } => {
+                    write_message(&connection.reply(tick(), id, false)?, &mut pipe)?;
+                }
+                PluginEvent::Shortcut { id, .. } => {
+                    write_message(&connection.shortcut_reply(tick(), id)?, &mut pipe)?;
+                }
+                PluginEvent::Query { id, .. } => {
+                    write_message(
+                        &Message::V01(api::Route::Results {
+                            id,
+                            done: true,
+                            items: api::LauncherItems::default(),
+                        }),
+                        &mut pipe,
+                    )?;
+                }
+                PluginEvent::Initialize(_) => return Err("Unexpected Wisp plugin handshake".into()),
             }
+        }
+        if changed.swap(false, Ordering::AcqRel) {
+            state = media.snapshot();
+            refresh = true;
+        }
+        if refresh {
+            publish(&state, options, &mut current, connection, &mut pipe)?;
         }
     }
     Ok(())
 }
 
+fn publish(
+    state: &Option<media_source::State>,
+    options: Options,
+    current: &mut Option<DockView>,
+    connection: &mut Plugin,
+    pipe: impl io::Write,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let next = state
+        .as_ref()
+        .map(|state| view(state, options))
+        .transpose()?;
+    if next != *current {
+        write_message(&connection.view(next.clone())?, pipe)?;
+        *current = next;
+    }
+    Ok(())
+}
+
 fn text(value: &str, max: usize) -> String {
-    let mut clean: String = value.chars().filter(|ch| !ch.is_control()).collect();
+    let mut clean: String = value
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .map(|ch| {
+            if matches!(ch, '\u{2028}' | '\u{2029}') {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect();
     clean.truncate(clean.floor_char_boundary(max));
     clean.trim().to_owned()
 }
 
-fn view(state: media_source::State, options: Options) -> Result<DockView, api::Error> {
+fn view(state: &media_source::State, options: Options) -> Result<DockView, api::Error> {
     let (title, artist) = (
-        text(&state.title, api::MAX_TITLE),
-        text(&state.artist, api::MAX_TITLE),
+        text(&state.track.title, api::MAX_TITLE),
+        text(&state.track.artist, api::MAX_TITLE),
     );
     let tooltip = match (title.as_str(), artist.as_str()) {
         ("", "") => "Now playing".to_owned(),
@@ -246,10 +287,10 @@ fn view(state: media_source::State, options: Options) -> Result<DockView, api::E
         subtitle,
         // A logo in place of art is often the browser's, not the site's, so
         // the card shows its music note instead of either.
-        app: (state.picture != Some(Picture::Logo))
+        app: (state.track.picture != Some(Picture::Logo))
             .then(|| Text::optional(&text(&state.app_id, api::MAX_APP_ID)))
             .flatten(),
-        art: match &state.picture {
+        art: match &state.track.picture {
             Some(Picture::Art(rgb)) => Art::new(media_source::ART as usize, rgb).ok(),
             _ => None,
         },
@@ -260,7 +301,7 @@ fn view(state: media_source::State, options: Options) -> Result<DockView, api::E
             Some(Action::OpenNow)
         },
         scroll: None,
-        swipe: if compact { compact_swipe(&state) } else { None },
+        swipe: if compact { compact_swipe(state) } else { None },
         graph: None,
         layout: if compact {
             CardLayout::Compact
@@ -281,10 +322,10 @@ fn view(state: media_source::State, options: Options) -> Result<DockView, api::E
         menu.push(MenuItem::Separator)?;
     }
     menu.push(MenuItem::default())?;
-    let hover_title =
-        Text::new(&text(&state.title, api::MAX_LABEL)).or_else(|_| Text::new("Now playing"))?;
+    let hover_title = Text::new(&text(&state.track.title, api::MAX_LABEL))
+        .or_else(|_| Text::new("Now playing"))?;
     let mut hover = HoverCard::new(hover_title);
-    for value in [&state.artist, &state.album] {
+    for value in [&state.track.artist, &state.track.album] {
         if let Some(line) = Text::optional(&text(value, api::MAX_LABEL)) {
             hover.push(HoverRow::Line { text: line })?;
         }
@@ -357,11 +398,22 @@ fn action_from_id(id: u16) -> Option<media_source::Action> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn metadata_with_unicode_line_breaks_does_not_invalidate_the_view() {
+        let mut state = fixture();
+        Arc::get_mut(&mut state.track).unwrap().title = "Track\u{2028}name".into();
+        let dock = view(&state, Options::default()).unwrap();
+        assert_eq!(dock.card.unwrap().title.as_str(), "Track name");
+    }
+
     fn fixture() -> media_source::State {
         media_source::State {
-            title: "Track".into(),
-            artist: "Artist name".into(),
-            album: "Album name".into(),
+            track: Arc::new(media_source::Track {
+                title: "Track".into(),
+                artist: "Artist name".into(),
+                album: "Album name".into(),
+                picture: None,
+            }),
             position_ms: 83_400,
             duration_ms: 225_000,
             app_id: "fixture.exe".into(),
@@ -369,7 +421,6 @@ mod tests {
             can_toggle: true,
             can_next: true,
             can_previous: true,
-            picture: None,
         }
     }
 
@@ -396,7 +447,7 @@ mod tests {
     fn compact_view_is_one_slot_with_toggle_and_menu_track_controls() {
         let state = fixture();
         let compact = view(
-            state.clone(),
+            &state,
             Options {
                 layout: Layout::Compact,
             },
@@ -434,10 +485,10 @@ mod tests {
         assert!(items[3].action() == Some(Action::OpenNow));
         assert!(compact.hover.is_some());
 
-        let mut paused = state.clone();
+        let mut paused = fixture();
         paused.playing = false;
         let paused = view(
-            paused,
+            &paused,
             Options {
                 layout: Layout::Compact,
             },
@@ -452,7 +503,7 @@ mod tests {
         blocked.can_next = false;
         blocked.can_previous = false;
         let blocked = view(
-            blocked,
+            &blocked,
             Options {
                 layout: Layout::Compact,
             },
@@ -467,7 +518,7 @@ mod tests {
 
     #[test]
     fn full_view_keeps_three_buttons_without_a_wheel_action() {
-        let view = view(fixture(), Options::default()).unwrap();
+        let view = view(&fixture(), Options::default()).unwrap();
         let card = view.card.as_ref().unwrap();
         assert_eq!(card.layout, CardLayout::Full);
         assert!(!card.indicator);
@@ -508,7 +559,7 @@ mod tests {
     #[test]
     fn hover_shows_track_metadata_and_optional_timeline() {
         let mut fake = fixture();
-        let first = view(fake.clone(), Options::default()).unwrap();
+        let first = view(&fake, Options::default()).unwrap();
         let card = first.hover.unwrap();
         assert_eq!(card.title.as_str(), "Track");
         let mut rows = card.rows();
@@ -526,13 +577,10 @@ mod tests {
         ));
         assert!(rows.next().is_none());
 
-        fake.album.clear();
+        Arc::get_mut(&mut fake.track).unwrap().album.clear();
         fake.position_ms = 300_000;
         fake.playing = false;
-        let paused = view(fake.clone(), Options::default())
-            .unwrap()
-            .hover
-            .unwrap();
+        let paused = view(&fake, Options::default()).unwrap().hover.unwrap();
         let rows: Vec<_> = paused.rows().collect();
         assert_eq!(rows.len(), 2);
         assert!(matches!(rows[0], HoverRow::Line { text } if text.as_str() == "Artist name"));
@@ -545,10 +593,10 @@ mod tests {
             }
         ));
 
-        fake.artist.clear();
+        Arc::get_mut(&mut fake.track).unwrap().artist.clear();
         fake.duration_ms = 0;
         assert_eq!(
-            view(fake, Options::default())
+            view(&fake, Options::default())
                 .unwrap()
                 .hover
                 .unwrap()

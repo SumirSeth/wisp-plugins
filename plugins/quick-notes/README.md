@@ -1,6 +1,6 @@
 # Quick Notes
 
-Capture a thought without leaving what you are doing.
+Jot something down from the launcher.
 
 ## Launcher
 
@@ -33,7 +33,7 @@ Without notes the hover card reads "No notes yet" and "Click to add one".
 Notes are limited to 500 entries of 256 bytes each and live in `notes.txt` in
 the plugin's data folder (`plugin-data/notes@wisp` next to Wisp's `config.toml`).
 Each line is `created<TAB>note`, where `created` is a Unix time in seconds.
-Lines from older versions have no time: they still load and simply show no age.
+A line without a timestamp still loads and shows no age.
 Without a data folder the notes stay in memory for the run.
 
 ## Build
@@ -44,4 +44,4 @@ From the repository root on Windows, with Rust installed:
 .\plugins\quick-notes\build.ps1
 ```
 
-The package lands in `dist\notes@wisp`.
+The package lands in `dist\notes@wisp` with `plugin.toml`, `icon.png`, and `wisp-notes.exe`.

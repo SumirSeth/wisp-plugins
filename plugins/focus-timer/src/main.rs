@@ -121,14 +121,14 @@ fn serve(
 
         let display = state.timer.as_ref().map(|timer| timer.display(now));
         // With the dock icon on, the timer shows there instead of on the clock.
-        let clock = (!state.dock_icon).then_some((display, state.attention));
-        if shown_clock != Some(clock) {
+        let clock = if state.dock_icon {
+            None
+        } else {
+            clock_face(display, state.attention)?
+        };
+        if shown_clock.as_ref() != Some(&clock) {
+            write_message(&connection.clock_view(clock.clone())?, &mut pipe)?;
             shown_clock = Some(clock);
-            let face = match clock {
-                Some((display, attention)) => clock_face(display, attention)?,
-                None => None,
-            };
-            write_message(&connection.clock_view(face)?, &mut pipe)?;
         }
 
         let section = state.dock_icon.then_some(display);
@@ -316,9 +316,12 @@ impl Countdown {
     }
 
     fn display(&self, now: Instant) -> Display {
-        let left = self.left(now);
+        let seconds = seconds_left(self.left(now));
+        // Keep progress stable between displayed seconds, even when another
+        // request wakes the loop. Clamp for a total with fractional seconds.
+        let left = Duration::from_secs(seconds).min(self.total);
         Display {
-            seconds: seconds_left(left),
+            seconds,
             fraction: (left.as_millis() * u128::from(api::PROGRESS_STEPS) / self.total.as_millis())
                 as u16,
             paused: self.paused(),
@@ -466,6 +469,20 @@ fn launcher_items(query: &str) -> Result<LauncherItems, api::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unrelated_wakes_do_not_change_progress_within_the_displayed_second() {
+        let now = Instant::now();
+        let timer = Countdown::new(now, 60, false);
+        let early = timer.display(now + Duration::from_millis(1100));
+        let late = timer.display(now + Duration::from_millis(1999));
+        assert_eq!(early.seconds, late.seconds);
+        assert_eq!(early.fraction, late.fraction);
+        assert_ne!(
+            late.fraction,
+            timer.display(now + Duration::from_secs(2)).fraction
+        );
+    }
 
     #[test]
     fn wheel_steps_preserve_seconds_and_respect_limits() {
@@ -657,7 +674,6 @@ mod tests {
             faces,
             [
                 None,
-                Some("5:00".into()),
                 Some("5:00".into()),
                 // The dock icon takes the timer off the clock, then gives it back.
                 None,

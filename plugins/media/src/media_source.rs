@@ -3,7 +3,10 @@
 //! calls every method on one thread. The WinRT handlers only call the wake
 //! closure, which may run on any thread.
 
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Imaging::{
@@ -31,11 +34,8 @@ pub enum Action {
 }
 
 /// What the active session shows, and which of its buttons work.
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct State {
-    pub title: String,
-    pub artist: String,
-    pub album: String,
+    pub track: Arc<Track>,
     /// Playback position and length in milliseconds. A zero duration means
     /// the session did not report a usable timeline.
     pub position_ms: u32,
@@ -46,6 +46,13 @@ pub struct State {
     pub can_toggle: bool,
     pub can_next: bool,
     pub can_previous: bool,
+}
+
+#[derive(Default)]
+pub struct Track {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
     pub picture: Option<Picture>,
 }
 
@@ -71,6 +78,8 @@ pub struct Media {
     properties_token: Option<i64>,
     playback_token: Option<i64>,
     timeline_token: Option<i64>,
+    properties_changed: Arc<AtomicBool>,
+    track: Option<Arc<Track>>,
     /// The last thumbnail and a hash of the encoded image it came from, so play
     /// and pause do not decode it again.
     art: Option<(u64, Option<Picture>)>,
@@ -94,6 +103,8 @@ impl Media {
             properties_token: None,
             playback_token: None,
             timeline_token: None,
+            properties_changed: Arc::new(AtomicBool::new(true)),
+            track: None,
             art: None,
         })
     }
@@ -103,7 +114,6 @@ impl Media {
     pub fn snapshot(&mut self) -> Option<State> {
         // A session can be replaced while its metadata is being read. Read once
         // more on the replacement so the state never mixes two sessions.
-        let mut state = None;
         for _ in 0..2 {
             let session = match current(&self.manager) {
                 Ok(Some(session)) => session,
@@ -116,14 +126,14 @@ impl Media {
                 Err(_) => return None,
             };
             self.follow(Some(&session));
-            state = read(&session, &mut self.art);
+            let state = self.read(&session);
             // The manager returns the same object while it is current, so a
             // different one means the read raced a switch and is stale.
             if matches!(current(&self.manager), Ok(Some(current)) if current == session) {
-                break;
+                return state;
             }
         }
-        state
+        None
     }
 
     /// Sends `action` to the session the last snapshot described. `Ok(false)` if
@@ -178,6 +188,9 @@ impl Media {
         if !same {
             self.unsubscribe();
             self.session = session.cloned();
+            self.track = None;
+            self.art = None;
+            self.properties_changed.store(true, Ordering::Release);
         }
         let Some(session) = self.session.as_ref() else {
             return;
@@ -185,10 +198,17 @@ impl Media {
         // Retry a failed subscription on the next snapshot, but never add a
         // second handler for the same event.
         if self.properties_token.is_none() {
+            let changed = self.changed.clone();
+            let properties_changed = self.properties_changed.clone();
             self.properties_token = session
-                .MediaPropertiesChanged(&wake::<Session, MediaPropertiesChangedEventArgs>(
-                    self.changed.clone(),
-                ))
+                .MediaPropertiesChanged(&TypedEventHandler::<
+                    Session,
+                    MediaPropertiesChangedEventArgs,
+                >::new(move |_, _| {
+                    properties_changed.store(true, Ordering::Release);
+                    changed();
+                    Ok(())
+                }))
                 .ok();
         }
         if self.playback_token.is_none() {
@@ -205,6 +225,24 @@ impl Media {
                 ))
                 .ok();
         }
+    }
+
+    fn read(&mut self, session: &Session) -> Option<State> {
+        let playback = session.GetPlaybackInfo().ok()?;
+        let playing = playing(playback.PlaybackStatus().ok()?)?;
+        if self.properties_changed.swap(false, Ordering::AcqRel) || self.track.is_none() {
+            if let Some(track) = read_track(session, &mut self.art) {
+                self.track = Some(Arc::new(track));
+            } else {
+                self.properties_changed.store(true, Ordering::Release);
+            }
+        }
+        Some(read_playback(
+            session,
+            playback.Controls().ok(),
+            playing,
+            self.track.clone().unwrap_or_default(),
+        ))
     }
 
     fn unsubscribe(&mut self) {
@@ -255,30 +293,38 @@ where
     })
 }
 
-/// `None` unless the session is playing or paused; other states have nothing to show.
-fn read(session: &Session, cache: &mut Option<(u64, Option<Picture>)>) -> Option<State> {
-    let playback = session.GetPlaybackInfo().ok()?;
-    let playing = playing(playback.PlaybackStatus().ok()?)?;
-    let controls = playback.Controls().ok();
-    let properties = session
-        .TryGetMediaPropertiesAsync()
-        .ok()
-        .and_then(|operation| operation.join().ok());
-    let text = |value: windows::core::Result<windows::core::HSTRING>| {
-        value.map(|value| value.to_string()).unwrap_or_default()
+fn read_track(session: &Session, cache: &mut Option<(u64, Option<Picture>)>) -> Option<Track> {
+    let properties = session.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
+    let encoded = encoded(&properties).ok();
+    let key = encoded.as_deref().map_or(0, hash);
+    let picture = match cache {
+        Some((old, picture)) if *old == key => picture.clone(),
+        _ => {
+            let picture = encoded.as_deref().and_then(|bytes| decode(bytes).ok());
+            *cache = Some((key, picture.clone()));
+            picture
+        }
     };
-    let title = properties
-        .as_ref()
-        .map(|properties| text(properties.Title()))
-        .unwrap_or_default();
-    let artist = properties
-        .as_ref()
-        .map(|properties| text(properties.Artist()))
-        .unwrap_or_default();
-    let album = properties
-        .as_ref()
-        .map(|properties| text(properties.AlbumTitle()))
-        .unwrap_or_default();
+    Some(Track {
+        title: text(properties.Title()),
+        artist: text(properties.Artist()),
+        album: text(properties.AlbumTitle()),
+        picture,
+    })
+}
+
+fn text(value: windows::core::Result<windows::core::HSTRING>) -> String {
+    value.map(|value| value.to_string()).unwrap_or_default()
+}
+
+fn read_playback(
+    session: &Session,
+    controls: Option<
+        windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackControls,
+    >,
+    playing: bool,
+    track: Arc<Track>,
+) -> State {
     let (position_ms, duration_ms) = session
         .GetTimelineProperties()
         .ok()
@@ -291,29 +337,11 @@ fn read(session: &Session, cache: &mut Option<(u64, Option<Picture>)>) -> Option
         })
         .and_then(|(start, end, position)| playback_timeline(start?, end?, position?))
         .unwrap_or((0, 0));
-    let app_id = text(session.SourceAppUserModelId());
-    // Browsers send the site's icon first and the artwork once it loads,
-    // under the same title, so the image itself decides when to decode again.
-    let encoded = properties
-        .as_ref()
-        .and_then(|properties| encoded(properties).ok());
-    let key = encoded.as_deref().map_or(0, hash);
-    let picture = match cache {
-        Some((old, picture)) if *old == key => picture.clone(),
-        _ => {
-            let picture = encoded.as_deref().and_then(|bytes| decode(bytes).ok());
-            *cache = Some((key, picture.clone()));
-            picture
-        }
-    };
-    Some(State {
-        title,
-        artist,
-        album,
+    State {
+        track,
         position_ms,
         duration_ms,
-        app_id,
-        picture,
+        app_id: text(session.SourceAppUserModelId()),
         playing,
         can_toggle: controls.as_ref().is_some_and(|controls| {
             controls.IsPlayPauseToggleEnabled().unwrap_or(false)
@@ -329,7 +357,7 @@ fn read(session: &Session, cache: &mut Option<(u64, Option<Picture>)>) -> Option
         can_previous: controls
             .as_ref()
             .is_some_and(|controls| controls.IsPreviousEnabled().unwrap_or(false)),
-    })
+    }
 }
 
 /// WinRT timeline values are in 100-nanosecond ticks.
@@ -359,9 +387,11 @@ fn encoded(
     properties: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties,
 ) -> windows::core::Result<Vec<u8>> {
     let stream = properties.Thumbnail()?.OpenReadAsync()?.join()?;
-    let size = u32::try_from(stream.Size()?)
-        .unwrap_or(u32::MAX)
-        .min(MAX_ENCODED);
+    let size = stream.Size()?;
+    if size == 0 || size > u64::from(MAX_ENCODED) {
+        return Err(windows::core::Error::empty());
+    }
+    let size = size as u32;
     let buffer = stream
         .ReadAsync(&Buffer::Create(size)?, size, InputStreamOptions::None)?
         .join()?;
@@ -394,7 +424,9 @@ fn decode(bytes: &[u8]) -> windows::core::Result<Picture> {
         decoder.OrientedPixelWidth()?,
         decoder.OrientedPixelHeight()?,
     );
-    if width == 0 || height == 0 {
+    // Some codecs allocate an intermediate full-resolution frame even for a
+    // small output. Cap the source before requesting pixels.
+    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > 16_777_216 {
         return Err(windows::core::Error::empty());
     }
     let short = width.min(height);

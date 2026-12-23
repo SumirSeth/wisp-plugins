@@ -12,7 +12,7 @@ $destinationRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPath
 # Windows PowerShell 5.1 turns a native command's stderr into an error record,
 # and cargo writes its progress there. Let it through and check the exit code.
 $ErrorActionPreference = 'Continue'
-cargo build --locked --release --manifest-path $manifest --target-dir $target -p wisp-notes
+cargo build -j 6 --locked --release --manifest-path $manifest --target-dir $target -p wisp-notes
 $ErrorActionPreference = 'Stop'
 if ($LASTEXITCODE -ne 0) { throw "Cargo failed with exit code $LASTEXITCODE." }
 
@@ -20,7 +20,5 @@ $package = Join-Path $destinationRoot 'notes@wisp'
 [IO.Directory]::CreateDirectory($package) | Out-Null
 Copy-Item -LiteralPath (Join-Path $target 'release/wisp-notes.exe') -Destination $package -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'plugin.toml') -Destination $package -Force
-if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'icon.png')) {
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'icon.png') -Destination $package -Force
-}
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'icon.png') -Destination $package -Force
 Write-Output $package

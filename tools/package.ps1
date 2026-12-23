@@ -10,5 +10,8 @@ if (Test-Path -LiteralPath (Join-Path $source 'build.ps1')) {
     $package = Join-Path $PSScriptRoot "../dist/$id"
     [IO.Directory]::CreateDirectory($package) | Out-Null
     Copy-Item -LiteralPath (Join-Path $source 'plugin.toml') -Destination $package -Force
+    if (Test-Path -LiteralPath (Join-Path $source 'icon.png')) {
+        Copy-Item -LiteralPath (Join-Path $source 'icon.png') -Destination $package -Force
+    }
     (Resolve-Path -LiteralPath $package).Path
 }

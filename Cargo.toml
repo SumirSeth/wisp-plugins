@@ -2,12 +2,13 @@
 members = [
     "plugins/media",
     "plugins/focus-timer",
-    "plugins/dice",
-    "plugins/chrono",
     "plugins/quick-notes",
     "plugins/system-monitor",
 ]
 resolver = "3"
+
+[workspace.dependencies]
+wisp-plugin-api = { git = "https://github.com/SumirSeth/wisp.git", rev = "c0ca56b20a1190de30814055edda31923ededa0d" }
 
 [profile.release]
 lto = true

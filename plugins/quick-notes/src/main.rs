@@ -1,20 +1,21 @@
 mod pipe;
 
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use windows::Win32::{
-    Foundation::HANDLE,
+    Foundation::{GlobalFree, HANDLE},
     Storage::FileSystem::{MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW},
     System::{
         DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData},
         Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
     },
+    UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, HWND_MESSAGE},
 };
-use windows::core::PWSTR;
+use windows::core::{PCWSTR, w};
 use wisp_plugin_api::{
     self as api, Action, ActionIcon, Badge, Button, Card, DockView, HoverCard, HoverRow, Icon,
     IconFormat, IconImage, ItemAction, LauncherItem, LauncherItems, Menu, MenuItem, Message, Route,
@@ -27,6 +28,8 @@ const ID: &str = "notes@wisp";
 const NOTE_ICON: u16 = 1;
 const MAX_NOTES: usize = 500;
 const MAX_NOTE: usize = 256;
+// Every note byte can be escaped, followed by room for a timestamp and CRLF.
+const MAX_DATA: usize = MAX_NOTES * (2 * MAX_NOTE + 24);
 const DATA_FILE: &str = "notes.txt";
 /// How long "Confirm clear all" stays armed.
 const CONFIRM: Duration = Duration::from_secs(5);
@@ -142,7 +145,7 @@ fn run(mut pipe: pipe::Pipe, data: Option<PathBuf>) -> Result<(), Box<dyn std::e
 
     // Notes load once. The host keeps this folder across disable and update.
     let store = Store::load(data);
-    let (send, requests) = mpsc::channel();
+    let (send, requests) = mpsc::sync_channel(1);
     let reader = pipe.reader()?;
     let input = std::thread::Builder::new()
         .name("Wisp notes input".into())
@@ -206,7 +209,8 @@ fn serve(
     loop {
         let now = Instant::now();
         let now_unix = unix();
-        if confirm.expire(now) || std::mem::take(&mut woke) {
+        let age_due = std::mem::take(&mut woke);
+        if confirm.expire(now) || age_due {
             publish(
                 &mut pipe,
                 connection,
@@ -223,7 +227,7 @@ fn serve(
         }
         let deadline = [
             confirm.deadline(),
-            age_deadline(now, now_unix, &store, options),
+            age_deadline(now, now_unix, &store, options, browse),
         ]
         .into_iter()
         .flatten()
@@ -404,6 +408,7 @@ fn serve(
             PluginEvent::Initialize(_) => return Err("Unexpected Wisp plugin handshake".into()),
         }
     }
+    save(&mut store);
     Ok(())
 }
 
@@ -644,11 +649,32 @@ fn copy_to_clipboard(text: &str) -> bool {
     let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     let bytes = wide.len() * std::mem::size_of::<u16>();
     unsafe {
-        if OpenClipboard(None).is_err() {
+        // EmptyClipboard needs a window owner before SetClipboardData can
+        // transfer ownership of the buffer. This window never becomes visible.
+        let Ok(window) = CreateWindowExW(
+            Default::default(),
+            w!("STATIC"),
+            PCWSTR::null(),
+            Default::default(),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            None,
+            None,
+        ) else {
             return false;
-        }
-        let copied = copy_locked(&wide, bytes);
-        let _ = CloseClipboard();
+        };
+        let copied = if OpenClipboard(Some(window)).is_ok() {
+            let copied = copy_locked(&wide, bytes);
+            let _ = CloseClipboard();
+            copied
+        } else {
+            false
+        };
+        let _ = DestroyWindow(window);
         copied
     }
 }
@@ -656,25 +682,23 @@ fn copy_to_clipboard(text: &str) -> bool {
 /// Caller opens and closes the clipboard.
 unsafe fn copy_locked(wide: &[u16], bytes: usize) -> bool {
     unsafe {
-        if EmptyClipboard().is_err() {
-            return false;
-        }
         let Ok(handle) = GlobalAlloc(GMEM_MOVEABLE, bytes) else {
             return false;
         };
         let memory = GlobalLock(handle);
         if memory.is_null() {
-            let _ = windows::Win32::Foundation::GlobalFree(Some(handle));
+            let _ = GlobalFree(Some(handle));
             return false;
         }
         std::ptr::copy_nonoverlapping(wide.as_ptr().cast::<u8>(), memory.cast::<u8>(), bytes);
         let _ = GlobalUnlock(handle);
-        match SetClipboardData(CF_UNICODETEXT, Some(HANDLE(handle.0))) {
-            Ok(_) => true,
-            Err(_) => {
-                let _ = windows::Win32::Foundation::GlobalFree(Some(handle));
-                false
-            }
+        if EmptyClipboard().is_ok()
+            && SetClipboardData(CF_UNICODETEXT, Some(HANDLE(handle.0))).is_ok()
+        {
+            true
+        } else {
+            let _ = GlobalFree(Some(handle));
+            false
         }
     }
 }
@@ -740,19 +764,25 @@ fn next_age_change(now: u64, created: u64) -> Option<u64> {
     Some((next - age).max(1))
 }
 
-fn age_deadline(now: Instant, unix: u64, store: &Store, options: Options) -> Option<Instant> {
-    // Ages are shown in the hover card, or under the latest note's title.
-    if !options.ages && options.dock != DockMode::Note {
-        return None;
-    }
+fn age_deadline(
+    now: Instant,
+    unix: u64,
+    store: &Store,
+    options: Options,
+    browse: Browse,
+) -> Option<Instant> {
+    let card = (options.dock == DockMode::Note)
+        .then(|| browse.note(store))
+        .flatten();
     store
         .notes
         .iter()
+        .take(if options.ages { HOVER_NOTES } else { 0 })
+        .chain(card)
         .filter_map(|note| note.created)
         .filter_map(|created| next_age_change(unix, created))
         .min()
-        // Check at least each minute, so a sleep or a clock change does not
-        // leave an age stale for an hour. Publishing skips unchanged views.
+        // Recheck the wall clock after sleep or an adjustment.
         .map(|seconds| now + Duration::from_secs(seconds.min(AGE_RECHECK)))
 }
 
@@ -948,17 +978,29 @@ impl Store {
         let Some(directory) = data else {
             return store;
         };
-        if fs::create_dir_all(&directory).is_err() {
+        if let Err(error) = fs::create_dir_all(&directory) {
+            eprintln!("quick notes: could not open data folder: {error}");
             return store;
         }
         let path = directory.join(DATA_FILE);
         let mut broken = false;
         let mut over_limit = false;
-        match fs::read(&path) {
-            Ok(bytes) => {
-                let valid = std::str::from_utf8(&bytes).is_ok();
-                let text = String::from_utf8_lossy(&bytes);
-                for line in text.split('\n') {
+        let mut bytes = Vec::new();
+        match File::open(&path)
+            .and_then(|file| file.take((MAX_DATA + 1) as u64).read_to_end(&mut bytes))
+        {
+            Ok(_) => {
+                let mut complete = bytes.as_slice();
+                if bytes.len() > MAX_DATA {
+                    broken = true;
+                    let end = bytes[..MAX_DATA].iter().rposition(|&byte| byte == b'\n');
+                    complete = &bytes[..end.map_or(0, |end| end + 1)];
+                }
+                for line in complete.split(|&byte| byte == b'\n') {
+                    let Ok(line) = std::str::from_utf8(line) else {
+                        broken = true;
+                        continue;
+                    };
                     let line = line.strip_suffix('\r').unwrap_or(line);
                     if line.is_empty() {
                         continue;
@@ -969,10 +1011,12 @@ impl Store {
                         None => broken = true,
                     }
                 }
-                broken |= !valid;
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(_) => broken = true,
+            Err(error) => {
+                eprintln!("quick notes: could not read notes: {error}");
+                return store;
+            }
         }
         if broken {
             // Keep the original bytes, never overwrite them silently, and
@@ -1091,7 +1135,18 @@ impl Store {
 }
 
 fn clean_note(text: &str) -> String {
-    let clean: String = text.trim().chars().filter(|ch| !ch.is_control()).collect();
+    let clean: String = text
+        .trim()
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .map(|ch| {
+            if matches!(ch, '\u{2028}' | '\u{2029}') {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect();
     if clean.len() <= MAX_NOTE {
         return clean;
     }
@@ -1149,7 +1204,7 @@ fn decode_text(line: &str) -> Option<String> {
         }
     }
     (!note.trim().is_empty() && note.len() <= MAX_NOTE && !note.chars().any(char::is_control))
-        .then_some(note)
+        .then(|| note.replace(['\u{2028}', '\u{2029}'], " "))
 }
 
 /// Moves a bad file aside so nothing is lost, returning where it went.
@@ -1169,12 +1224,12 @@ fn set_aside(path: &Path) -> Option<PathBuf> {
 }
 
 fn move_replace(from: &Path, to: &Path) -> io::Result<()> {
-    let mut from = wide(from);
-    let mut to = wide(to);
+    let from = wide(from);
+    let to = wide(to);
     unsafe {
         MoveFileExW(
-            PWSTR(from.as_mut_ptr()),
-            PWSTR(to.as_mut_ptr()),
+            PCWSTR(from.as_ptr()),
+            PCWSTR(to.as_ptr()),
             MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
         )
     }
@@ -1378,6 +1433,33 @@ mod tests {
         store.save().unwrap();
         assert!(store.path.is_none());
         assert_eq!(texts(&store), ["only here"]);
+    }
+
+    #[test]
+    fn damaged_or_oversized_data_recovers_only_complete_valid_lines() {
+        let temp = TempDir::new();
+        let file = temp.path().join(DATA_FILE);
+        let mut original = b"first\n\xff\nsecond\n".to_vec();
+        original.resize(MAX_DATA + 1, b'x');
+        fs::write(&file, &original).unwrap();
+        let mut store = Store::load(Some(temp.path()));
+        assert_eq!(texts(&store), ["first", "second"]);
+        store.save().unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"first\nsecond\n");
+        let backup = fs::read_dir(temp.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path != &file)
+            .unwrap();
+        assert_eq!(fs::read(backup).unwrap(), original);
+    }
+
+    #[test]
+    fn unicode_line_breaks_do_not_reach_the_protocol() {
+        assert_eq!(clean_note("one\u{2028}two"), "one two");
+        let note = decode_line("old\u{2029}note").unwrap();
+        assert_eq!(note.text, "old note");
+        assert!(Text::<{ api::MAX_LABEL }>::new(&note.text).is_ok());
     }
 
     #[test]

@@ -23,5 +23,5 @@ From the plugins repository root on Windows, with Rust installed:
 .\plugins\system-monitor\build.ps1
 ```
 
-The package lands in `dist\system-monitor@wisp` with `plugin.toml` and
-`wisp-system-monitor.exe`.
+The package lands in `dist\system-monitor@wisp` with `plugin.toml`, `icon.png`,
+and `wisp-system-monitor.exe`.

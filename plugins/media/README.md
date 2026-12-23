@@ -28,7 +28,7 @@ From the plugins repository root, in Windows PowerShell with Rust installed:
 .\plugins\media\build.ps1
 ```
 
-This produces `dist\media@wisp` with `plugin.toml` and `wisp-media.exe`.
+This produces `dist\media@wisp` with `plugin.toml`, `icon.png`, and `wisp-media.exe`.
 
 The companion uses version 0.1 of Wisp's plugin protocol and listens for Windows
 media session, playback, timeline and property events. Wisp starts the companion only
