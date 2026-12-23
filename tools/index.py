@@ -23,6 +23,9 @@ from pathlib import Path
 INDEX = Path(__file__).resolve().parent.parent / "index.toml"
 REPO = "SumirSeth/wisp-plugins"
 OFFICIAL_URL = f"https://github.com/{REPO}/releases/download/"
+# Pictures come from here: it is a CDN, and github.com is slow or blocked on
+# some networks.
+PICTURE_URL = f"https://raw.githubusercontent.com/{REPO}/"
 MAX_INDEX = 1 << 20
 MAX_LISTINGS = 500
 MAX_FILE = 32 << 20
@@ -148,8 +151,12 @@ def preview_problem(data):
 
 
 def official(listing):
-    assets = listing["file"] + [listing[key] for key in ("icon", "preview") if key in listing]
-    return listing["id"].endswith("@wisp") and all(f["url"].startswith(OFFICIAL_URL) for f in assets)
+    pictures = [listing[key] for key in ("icon", "preview") if key in listing]
+    return (
+        listing["id"].endswith("@wisp")
+        and all(f["url"].startswith(OFFICIAL_URL) for f in listing["file"])
+        and all(p["url"].startswith((OFFICIAL_URL, PICTURE_URL)) for p in pictures)
+    )
 
 
 def download(url, limit=MAX_FILE):
@@ -272,13 +279,14 @@ def set_listing(args):
     if listing["homepage"] is None:
         del listing["homepage"]
     index = load(args.index) if args.index.exists() else {"schema": 1}
+    pictures = f"{PICTURE_URL}{args.tag}/plugins/{args.tag.rsplit('-v', 1)[0]}"
     icon = package / "icon.png"
     if icon.is_file():
         data = icon.read_bytes()
         if problem := icon_problem(data):
             sys.exit(problem)
         listing["icon"] = {
-            "url": f"{OFFICIAL_URL}{args.tag}/icon.png",
+            "url": f"{pictures}/icon.png",
             "sha256": hashlib.sha256(data).hexdigest(),
         }
     else:
@@ -292,7 +300,7 @@ def set_listing(args):
         if problem := preview_problem(data):
             sys.exit(problem)
         listing["preview"] = {
-            "url": f"{OFFICIAL_URL}{args.tag}/preview.png",
+            "url": f"{pictures}/preview.png",
             "sha256": hashlib.sha256(data).hexdigest(),
         }
     found = problems(listing)

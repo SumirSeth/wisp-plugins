@@ -12,11 +12,11 @@ api = "0.1"
 homepage = "https://github.com/SumirSeth/wisp-plugins/tree/main/plugins/focus-timer"
 
 [plugin.icon]
-url = "https://github.com/SumirSeth/wisp-plugins/releases/download/focus-timer-v0.1.0/icon.png"
+url = "https://raw.githubusercontent.com/SumirSeth/wisp-plugins/4f300a9498c31fa6c24fc224aa0cdc56c9e80e3d/plugins/focus-timer/icon.png"
 sha256 = "893222782a6d95abcbe6bb5f91ac3fbdb23656b3de6b33d9c8d683ffd37dfe9a"
 
 [plugin.preview]
-url = "https://github.com/SumirSeth/wisp-plugins/releases/download/focus-timer-v0.1.0/preview.png"
+url = "https://raw.githubusercontent.com/SumirSeth/wisp-plugins/4f300a9498c31fa6c24fc224aa0cdc56c9e80e3d/plugins/focus-timer/preview.png"
 sha256 = "06ca824954104919ccb54410c72e24d5222f1973414a1ed38f6b8e3356598e99"
 
 [[plugin.file]]
@@ -44,11 +44,11 @@ api = "0.1"
 homepage = "https://github.com/SumirSeth/wisp-plugins/tree/main/plugins/labelled-icons"
 
 [plugin.icon]
-url = "https://github.com/SumirSeth/wisp-plugins/releases/download/labelled-icons-v0.1.0/icon.png"
+url = "https://raw.githubusercontent.com/SumirSeth/wisp-plugins/4f300a9498c31fa6c24fc224aa0cdc56c9e80e3d/plugins/labelled-icons/icon.png"
 sha256 = "2578a96cf3da17d1c02ed428508687a272354dbedc7b7507ad989b26c5b83777"
 
 [plugin.preview]
-url = "https://github.com/SumirSeth/wisp-plugins/releases/download/labelled-icons-v0.1.0/preview.png"
+url = "https://raw.githubusercontent.com/SumirSeth/wisp-plugins/4f300a9498c31fa6c24fc224aa0cdc56c9e80e3d/plugins/labelled-icons/preview.png"
 sha256 = "241495cbaa052dcb32df094ffc472808ad3b2f41d32641f32104865068a15e15"
 
 [[plugin.file]]
@@ -71,11 +71,11 @@ api = "0.1"
 homepage = "https://github.com/SumirSeth/wisp-plugins/tree/main/plugins/media"
 
 [plugin.icon]
-url = "https://github.com/SumirSeth/wisp-plugins/releases/download/media-v0.1.0/icon.png"
+url = "https://raw.githubusercontent.com/SumirSeth/wisp-plugins/4f300a9498c31fa6c24fc224aa0cdc56c9e80e3d/plugins/media/icon.png"
 sha256 = "10a04cb04855d5e48731a330f14085a37e249379a49db6bfbbe4d9baeed0a99b"
 
 [plugin.preview]
-url = "https://github.com/SumirSeth/wisp-plugins/releases/download/media-v0.1.0/preview.png"
+url = "https://raw.githubusercontent.com/SumirSeth/wisp-plugins/4f300a9498c31fa6c24fc224aa0cdc56c9e80e3d/plugins/media/preview.png"
 sha256 = "b632dbeebd0c8c2db74289a5b54ae7fa7d5380c1b50455d3ba9cff4baab94a52"
 
 [[plugin.file]]
@@ -103,11 +103,11 @@ api = "0.1"
 homepage = "https://github.com/SumirSeth/wisp-plugins/tree/main/plugins/quick-notes"
 
 [plugin.icon]
-url = "https://github.com/SumirSeth/wisp-plugins/releases/download/quick-notes-v0.1.0/icon.png"
+url = "https://raw.githubusercontent.com/SumirSeth/wisp-plugins/4f300a9498c31fa6c24fc224aa0cdc56c9e80e3d/plugins/quick-notes/icon.png"
 sha256 = "b634bae89399cf4a33bc43126d8e2c092b27a26535960b50116b9b7227aa7f24"
 
 [plugin.preview]
-url = "https://github.com/SumirSeth/wisp-plugins/releases/download/quick-notes-v0.1.0/preview.png"
+url = "https://raw.githubusercontent.com/SumirSeth/wisp-plugins/4f300a9498c31fa6c24fc224aa0cdc56c9e80e3d/plugins/quick-notes/preview.png"
 sha256 = "1c788e10894537ac9a4e9fad0f5415261fe7755f1d3ff93f086a5377183e4248"
 
 [[plugin.file]]
@@ -135,11 +135,11 @@ api = "0.1"
 homepage = "https://github.com/SumirSeth/wisp-plugins/tree/main/plugins/system-monitor"
 
 [plugin.icon]
-url = "https://github.com/SumirSeth/wisp-plugins/releases/download/system-monitor-v0.1.0/icon.png"
+url = "https://raw.githubusercontent.com/SumirSeth/wisp-plugins/4f300a9498c31fa6c24fc224aa0cdc56c9e80e3d/plugins/system-monitor/icon.png"
 sha256 = "f3ce26b1fd43df0167e45c0d04d4e447bab44471eb9c69e1b0be780a261ec810"
 
 [plugin.preview]
-url = "https://github.com/SumirSeth/wisp-plugins/releases/download/system-monitor-v0.1.0/preview.png"
+url = "https://raw.githubusercontent.com/SumirSeth/wisp-plugins/4f300a9498c31fa6c24fc224aa0cdc56c9e80e3d/plugins/system-monitor/preview.png"
 sha256 = "c4df1c987d799003c18068f442f55b1a58edc3bec97826f7d5045e030c16a8c8"
 
 [[plugin.file]]
@@ -167,11 +167,11 @@ api = "0.1"
 homepage = "https://github.com/SumirSeth/wisp-plugins/tree/main/plugins/tray-list"
 
 [plugin.icon]
-url = "https://github.com/SumirSeth/wisp-plugins/releases/download/tray-list-v0.1.0/icon.png"
+url = "https://raw.githubusercontent.com/SumirSeth/wisp-plugins/4f300a9498c31fa6c24fc224aa0cdc56c9e80e3d/plugins/tray-list/icon.png"
 sha256 = "3dbb2b5e47e378c1b3e1d964ae531ea17370bb4ac2f80ac79d792bf796f8d23d"
 
 [plugin.preview]
-url = "https://github.com/SumirSeth/wisp-plugins/releases/download/tray-list-v0.1.0/preview.png"
+url = "https://raw.githubusercontent.com/SumirSeth/wisp-plugins/4f300a9498c31fa6c24fc224aa0cdc56c9e80e3d/plugins/tray-list/preview.png"
 sha256 = "476cd801bd6a6ca296fa8c7a78dc74fd6a32cdf1a29bfada57dc42a4d6727140"
 
 [[plugin.file]]
