@@ -76,7 +76,7 @@ sha256 = "10a04cb04855d5e48731a330f14085a37e249379a49db6bfbbe4d9baeed0a99b"
 
 [plugin.preview]
 url = "https://github.com/SumirSeth/wisp-plugins/releases/download/media-v0.1.0/preview.png"
-sha256 = "1fb2da737074ffe00a23d1ca2955152ce7b0ddd1806d2a2ce48756214cd18772"
+sha256 = "b632dbeebd0c8c2db74289a5b54ae7fa7d5380c1b50455d3ba9cff4baab94a52"
 
 [[plugin.file]]
 name = "icon.png"
