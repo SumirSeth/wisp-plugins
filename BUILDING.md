@@ -76,7 +76,7 @@ presentation = "labelled"
 
 The file is named `plugin.toml` and has a 32 KiB limit. For the Settings page, a package may specify a `name` (up to 40 UTF-8 bytes) and a `description` (up to 120 UTF-8 bytes). Both are single-line text without control characters. Settings uses the ID when there is no name. The ID matches the folder name, is at most 48 ASCII bytes, and has the form `name@publisher`. Each half starts with a lowercase letter, ends with a letter or digit, and can contain lowercase letters, digits and hyphens. An executable is a single filename within the package folder. The name before `.exe` can use up to 64 ASCII letters, digits, hyphens and underscores. Windows device names and redirected package paths are rejected.
 
-API 0.x is experimental. Wisp requires an exact match between the manifest version, the version it requests, and the version the companion accepts. A package built for a different version stays hidden. The shared Rust types and frame helpers are in Wisp's [`wisp-plugin-api`](https://github.com/SumirSeth/wisp/tree/feat/plugins/crates/wisp-plugin-api) crate.
+API 0.x is experimental. Wisp requires an exact match between the manifest version, the version it requests, and the version the companion accepts. A package built for a different version stays hidden. The shared Rust types and frame helpers are in Wisp's [`wisp-plugin-api`](https://github.com/SumirSeth/wisp/tree/main/crates/wisp-plugin-api) crate.
 
 ## Version, icon and preview
 

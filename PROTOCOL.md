@@ -1,6 +1,6 @@
 # The Wisp plugin protocol
 
-How Wisp and a process plugin talk to each other, version 0.1. If you write your plugin in Rust, [`wisp-plugin-api`](https://github.com/SumirSeth/wisp/tree/feat/plugins/crates/wisp-plugin-api) has these messages and [`wisp-plugin-pipe`](crates/wisp-plugin-pipe) has the pipe, so start with [BUILDING.md](BUILDING.md) instead.
+How Wisp and a process plugin talk to each other, version 0.1. If you write your plugin in Rust, [`wisp-plugin-api`](https://github.com/SumirSeth/wisp/tree/main/crates/wisp-plugin-api) has these messages and [`wisp-plugin-pipe`](crates/wisp-plugin-pipe) has the pipe, so start with [BUILDING.md](BUILDING.md) instead.
 
 ## Lifecycle and limits
 
