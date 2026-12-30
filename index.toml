@@ -183,3 +183,41 @@ sha256 = "3dbb2b5e47e378c1b3e1d964ae531ea17370bb4ac2f80ac79d792bf796f8d23d"
 name = "plugin.toml"
 url = "https://github.com/SumirSeth/wisp-plugins/releases/download/tray-list-v0.1.0/plugin.toml"
 sha256 = "a935a1ee2ae97f4f508899e89e36c9e18dcb7d9893584330ab5c68e17a1e4745"
+
+[[plugin]]
+id = "media-lyrics@wemeetagain"
+name = "Media + Lyrics"
+description = "See what's playing, control it, and follow the lyrics."
+author = "wemeetagain416"
+version = "0.3.0"
+api = "0.1"
+homepage = "https://github.com/wemeetagain416/my-wisp-plugins"
+
+[plugin.icon]
+url = "https://github.com/wemeetagain416/my-wisp-plugins/releases/download/media-lyrics-v1.0.0/icon.png"
+sha256 = "13ef23e15a242f51d165bda2376101525387d356dac8075867907a4e96fe6217"
+
+[[plugin.file]]
+name = "plugin.toml"
+url = "https://github.com/wemeetagain416/my-wisp-plugins/releases/download/media-lyrics-v1.0.0/plugin.toml"
+sha256 = "d5b21846b4b9341086c8e3863c4b7fe1c43f828633d219ffb55619e563d2400a"
+
+[[plugin.file]]
+name = "wisp-media-lyrics.exe"
+url = "https://github.com/wemeetagain416/my-wisp-plugins/releases/download/media-lyrics-v1.0.0/wisp-media-lyrics.exe"
+sha256 = "97b10771e242475e895a5a24301939c4402560165f841c3c486c91d47b177b39"
+
+[[plugin.file]]
+name = "icon.png"
+url = "https://github.com/wemeetagain416/my-wisp-plugins/releases/download/media-lyrics-v1.0.0/icon.png"
+sha256 = "13ef23e15a242f51d165bda2376101525387d356dac8075867907a4e96fe6217"
+
+[[plugin.file]]
+name = "LICENSE"
+url = "https://github.com/wemeetagain416/my-wisp-plugins/releases/download/media-lyrics-v1.0.0/LICENSE"
+sha256 = "704b5c4b31aa8208fa16f39321a79b84b4c3606edb3db0597590531a8d1664ec"
+
+[[plugin.file]]
+name = "README.md"
+url = "https://github.com/wemeetagain416/my-wisp-plugins/releases/download/media-lyrics-v1.0.0/README.md"
+sha256 = "f8dde69b1347e96e2577be7a3dac1bd96df9928e6924588c1147f4196191a799"
