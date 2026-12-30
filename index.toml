@@ -183,3 +183,45 @@ sha256 = "3dbb2b5e47e378c1b3e1d964ae531ea17370bb4ac2f80ac79d792bf796f8d23d"
 name = "plugin.toml"
 url = "https://github.com/SumirSeth/wisp-plugins/releases/download/tray-list-v0.1.0/plugin.toml"
 sha256 = "a935a1ee2ae97f4f508899e89e36c9e18dcb7d9893584330ab5c68e17a1e4745"
+
+[[plugin]]
+id = "clipboard@wemeetagain416"
+name = "Clipboard"
+description = "Your recent copies, ready to paste again."
+author = "wemeetagain416"
+version = "0.1.1"
+api = "0.1"
+homepage = "https://github.com/wemeetagain416/wisp-clipboard"
+
+[plugin.icon]
+url = "https://github.com/wemeetagain416/wisp-clipboard/releases/download/v0.1.1/icon.png"
+sha256 = "4a760a185c8899160ad22633eccd220d3494f5b00f49e2bda79b5aa3b618a19b"
+
+[plugin.preview]
+url = "https://github.com/wemeetagain416/wisp-clipboard/releases/download/v0.1.1/preview.png"
+sha256 = "8a4ca494ea470f3eecaa07558706fb0b8cf952296b22f5aed51f70094b79e843"
+
+[[plugin.file]]
+name = "LICENSE"
+url = "https://github.com/wemeetagain416/wisp-clipboard/releases/download/v0.1.1/LICENSE"
+sha256 = "34b4c821f08f6f3bf6976e349c2078426422989b66e6a6da69d5d38d58d1f4d6"
+
+[[plugin.file]]
+name = "README.md"
+url = "https://github.com/wemeetagain416/wisp-clipboard/releases/download/v0.1.1/README.md"
+sha256 = "26eb9cd2e03abfc36bbe17021a3085a63325c2199027a73bdd43573b9b9fa09c"
+
+[[plugin.file]]
+name = "icon.png"
+url = "https://github.com/wemeetagain416/wisp-clipboard/releases/download/v0.1.1/icon.png"
+sha256 = "4a760a185c8899160ad22633eccd220d3494f5b00f49e2bda79b5aa3b618a19b"
+
+[[plugin.file]]
+name = "plugin.toml"
+url = "https://github.com/wemeetagain416/wisp-clipboard/releases/download/v0.1.1/plugin.toml"
+sha256 = "9d470c63eb75bef94005cd69d9fd14c824842d33680dc37b3363e6d591dd2b39"
+
+[[plugin.file]]
+name = "wisp-clipboard.exe"
+url = "https://github.com/wemeetagain416/wisp-clipboard/releases/download/v0.1.1/wisp-clipboard.exe"
+sha256 = "bbadcc4eabbaee2b747832190e93823465d553fd88544571f13ff5bfdbfd622a"
