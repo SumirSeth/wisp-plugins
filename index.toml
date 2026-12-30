@@ -183,3 +183,45 @@ sha256 = "3dbb2b5e47e378c1b3e1d964ae531ea17370bb4ac2f80ac79d792bf796f8d23d"
 name = "plugin.toml"
 url = "https://github.com/SumirSeth/wisp-plugins/releases/download/tray-list-v0.1.0/plugin.toml"
 sha256 = "a935a1ee2ae97f4f508899e89e36c9e18dcb7d9893584330ab5c68e17a1e4745"
+
+[[plugin]]
+id = "weather@wemeetagain416"
+name = "Weather"
+description = "The temperature now, and when rain or snow is coming."
+author = "wemeetagain416"
+version = "0.2.0"
+api = "0.1"
+homepage = "https://github.com/wemeetagain416/wisp-weather"
+
+[plugin.icon]
+url = "https://github.com/wemeetagain416/wisp-weather/releases/download/v0.2.0/icon.png"
+sha256 = "d8eaac56f79d35c8fde65d8152cf92d9ceac3cbac7ef5587bb37ddbc5cd3da3b"
+
+[plugin.preview]
+url = "https://github.com/wemeetagain416/wisp-weather/releases/download/v0.2.0/preview.png"
+sha256 = "eb04457871e32f977a5a576de33aaab7821bc5af76e07beb688d47283d551432"
+
+[[plugin.file]]
+name = "LICENSE"
+url = "https://github.com/wemeetagain416/wisp-weather/releases/download/v0.2.0/LICENSE"
+sha256 = "34b4c821f08f6f3bf6976e349c2078426422989b66e6a6da69d5d38d58d1f4d6"
+
+[[plugin.file]]
+name = "README.md"
+url = "https://github.com/wemeetagain416/wisp-weather/releases/download/v0.2.0/README.md"
+sha256 = "5c3bc0ddf9e82780fc4a36652e1479c9b12c25c83895ed0b01cdcdfbbeca17f8"
+
+[[plugin.file]]
+name = "icon.png"
+url = "https://github.com/wemeetagain416/wisp-weather/releases/download/v0.2.0/icon.png"
+sha256 = "d8eaac56f79d35c8fde65d8152cf92d9ceac3cbac7ef5587bb37ddbc5cd3da3b"
+
+[[plugin.file]]
+name = "plugin.toml"
+url = "https://github.com/wemeetagain416/wisp-weather/releases/download/v0.2.0/plugin.toml"
+sha256 = "0a9dcab4886eafffc5ff856fc6ca767e380561f5966cd1e0ac74e9289e8fe9c4"
+
+[[plugin.file]]
+name = "wisp-weather.exe"
+url = "https://github.com/wemeetagain416/wisp-weather/releases/download/v0.2.0/wisp-weather.exe"
+sha256 = "1f3ec30f828caba2fa8e44cf792ef9bf8c7cd335ab3d681b9eada20e87f7d150"
